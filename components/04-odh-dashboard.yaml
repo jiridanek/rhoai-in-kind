@@ -31,12 +31,12 @@ spec:
     server: https://kubernetes.default.svc
     namespace: redhat-ods-applications
   source:
-    repoURL: https://github.com/opendatahub-io/odh-dashboard.git
+    repoURL: https://github.com/red-hat-data-services/odh-dashboard.git
     path: manifests/rhoai/onprem
-    # same problem as pipelines, stable-2.x references main
-    # and v2.37.1-odh seems the last without bring-your-own-id-connect
-    # https://github.com/opendatahub-io/odh-dashboard/releases/tag/v2.37.1-odh
-    targetRevision: v2.37.1-odh
+    # Downstream RHOAI 2.25 dashboard manifests. Patch dashboard and
+    # model-registry UI images to registry.redhat.io RHOAI 2.25 digests while
+    # keeping quay.io/jdanek/origin-oauth-proxy:stable-2.x for the OAuth proxy.
+    targetRevision: rhoai-2.25
     kustomize:
       patches:
         # https://github.com/opendatahub-io/odh-dashboard/pull/4099
@@ -62,7 +62,20 @@ spec:
           patch: |-
             - op: replace
               path: /data/odh-dashboard-image
-              value: quay.io/opendatahub/odh-dashboard:v2.37.1-odh
+              value: registry.redhat.io/rhoai/odh-dashboard-rhel9@sha256:7b608f23dc4c2b78913834e0b32e0c0a4430f5273cf61b07c349fb34af463d52
+            # rhoai-2.25 moved oauth-proxy to $(oauth-proxy-image) via vars (resolved after kustomize images:),
+            # so patch the ConfigMap directly to keep our vanilla-k8s origin-oauth-proxy build.
+            - op: replace
+              path: /data/oauth-proxy-image
+              value: quay.io/jdanek/origin-oauth-proxy:stable-2.x
+        - target:
+            version: v1
+            kind: ConfigMap
+            name: modular-architecture-params
+          patch: |-
+            - op: replace
+              path: /data/model-registry-ui-image
+              value: registry.redhat.io/rhoai/odh-mod-arch-model-registry-rhel9@sha256:c03658aa276becbbc27015e126d76ebb41ac7f38c819b388824f5d02a33e9ef5
         - patch: |-
             - op: add
               path: /rules/-
@@ -102,8 +115,7 @@ spec:
         # when there's digest, we must specify full digest, how annoying, see patch above
         - registry.redhat.io/openshift4/ose-oauth-proxy-rhel9@sha256:ca21e218e26c46e3c63d926241846f8f307fd4a586cc4b04147da49af6018ef5=quay.io/jdanek/origin-oauth-proxy:stable-2.x
         - registry.redhat.io/openshift4/ose-oauth-proxy@sha256:4f8d66597feeb32bb18699326029f9a71a5aca4a57679d636b876377c2e95695=quay.io/jdanek/origin-oauth-proxy:stable-2.x
-#        - quay.io/opendatahub/odh-dashboard=quay.io/opendatahub/odh-dashboard:v2.38.2-odh
-        - quay.io/opendatahub/odh-dashboard=quay.io/opendatahub/odh-dashboard:v2.37.1-odh
+        - quay.io/opendatahub/odh-dashboard=registry.redhat.io/rhoai/odh-dashboard-rhel9@sha256:7b608f23dc4c2b78913834e0b32e0c0a4430f5273cf61b07c349fb34af463d52
       replicas:
         - name: rhods-dashboard
           count: 1
