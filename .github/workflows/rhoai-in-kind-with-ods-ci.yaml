@@ -30,15 +30,14 @@ jobs:
       # the matrix is include:-only (see below), a second value would need every entry
       # duplicated anyway rather than getting an automatic cross-product - so there's no
       # benefit to carrying it as a per-entry field. Bump this single value when needed.
-      WORKBENCH_BRANCH: v1.36.0
-      # The actual quay.io image tag for WORKBENCH_BRANCH's workbench/runtime images - related
-      # but distinct from the branch ref above (kustomize checkout ref vs. registry tag) and not
-      # mechanically derivable from it (re-derive both from a fresh run's cluster-logs when
-      # bumping, per the CAUTION comment below), so kept as its own constant. matrix.include
-      # entries can't reference the env context directly (same restriction that keeps this out
-      # of the job name above), so each prepull_images entry uses the literal placeholder "TAG"
-      # instead, substituted at runtime in the pre-pull steps' Python.
-      NOTEBOOK_IMAGE_TAG: 2025b-v1.36
+      WORKBENCH_BRANCH: rhoai-2.25
+      # The registry.redhat.io release tag for WORKBENCH_BRANCH's workbench/runtime images.
+      # The RHOAI manifests leave the current (n) params as dummy placeholders, so
+      # components/08-workbenches/rhoai-2.25-params.env maps them to this tag; the prepull
+      # entries below use the literal placeholder "TAG", substituted at runtime in the
+      # pre-pull steps' Python. matrix.include entries can't reference the env context
+      # directly (same restriction that keeps this out of the job name above).
+      NOTEBOOK_IMAGE_TAG: v2.25
 
     strategy:
       fail-fast: false
@@ -63,19 +62,19 @@ jobs:
         # (custom-image.robot) don't use the placeholder and are unaffected by either bump.
         include:
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/test-minimal-image.robot"
-            prepull_images: quay.io/opendatahub/odh-workbench-jupyter-minimal-cpu-py312-ubi9:TAG
+            prepull_images: registry.redhat.io/rhoai/odh-workbench-jupyter-minimal-cpu-py312-rhel9:TAG
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/minimal-vscode-test.robot"
-            prepull_images: quay.io/opendatahub/odh-workbench-codeserver-datascience-cpu-py312-ubi9:TAG
+            prepull_images: registry.redhat.io/rhoai/odh-workbench-codeserver-datascience-cpu-py312-rhel9:TAG
           # TensorBoard tests disabled: duplicate xprof distributions make TensorBoard
           # exit at startup (RHAIENG-600, closed Won't Do), and the tests are unmaintained
           # (RHOAIENG-99250, RHOAIENG-97974). Exclude only the TensorBoard cases by their
           # ODS tags so the remaining spawn/workload tests in these files still run.
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/minimal-pytorch-test.robot"
             extra_robot_args: "-e ODS-1414"
-            prepull_images: quay.io/opendatahub/odh-workbench-jupyter-pytorch-cuda-py312-ubi9:TAG
+            prepull_images: registry.redhat.io/rhoai/odh-workbench-jupyter-pytorch-cuda-py312-rhel9:TAG
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/minimal-tensorflow-test.robot"
             extra_robot_args: "-e ODS-1413"
-            prepull_images: quay.io/opendatahub/odh-workbench-jupyter-tensorflow-cuda-py312-ubi9:TAG
+            prepull_images: registry.redhat.io/rhoai/odh-workbench-jupyter-tensorflow-cuda-py312-rhel9:TAG
           # Not WORKBENCH_BRANCH-linked: this test imports a hardcoded custom/BYON image by URL
           # (see custom-image.robot's ${IMG_URL}), unrelated to the odh-notebooks release train.
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/custom-image.robot"
@@ -85,25 +84,25 @@ jobs:
             extra_robot_args: "-e ODS-1367"
             prepull_images: quay.io/opendatahub/workbench-images:jupyter-minimal-ubi9-python-3.11-2024b-20241004
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/networkpolicy-test.robot"
-            prepull_images: quay.io/opendatahub/odh-workbench-jupyter-minimal-cpu-py312-ubi9:TAG
+            prepull_images: registry.redhat.io/rhoai/odh-workbench-jupyter-minimal-cpu-py312-rhel9:TAG
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/test-pipChanges-not-permanent.robot"
-            prepull_images: quay.io/opendatahub/odh-workbench-jupyter-minimal-cpu-py312-ubi9:TAG
+            prepull_images: registry.redhat.io/rhoai/odh-workbench-jupyter-minimal-cpu-py312-rhel9:TAG
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/test-jupyterlab-git-notebook.robot"
-            prepull_images: quay.io/opendatahub/odh-workbench-jupyter-datascience-cpu-py312-ubi9:TAG
+            prepull_images: registry.redhat.io/rhoai/odh-workbench-jupyter-datascience-cpu-py312-rhel9:TAG
 
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/image-iteration.robot"
-            prepull_images: quay.io/opendatahub/odh-workbench-jupyter-minimal-cpu-py312-ubi9:TAG
+            prepull_images: registry.redhat.io/rhoai/odh-workbench-jupyter-minimal-cpu-py312-rhel9:TAG
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/long-running-test-generic-ds.robot"
-            prepull_images: quay.io/opendatahub/odh-workbench-jupyter-datascience-cpu-py312-ubi9:TAG
+            prepull_images: registry.redhat.io/rhoai/odh-workbench-jupyter-datascience-cpu-py312-rhel9:TAG
           # Iterates over last release's (n-1, py311) images specifically - digest-pinned since
           # that's how the notebooks repo's own params.env pins n-1, and there's no tag to track.
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/multiple-image-tags.robot"
             prepull_images: >-
-              quay.io/opendatahub/odh-workbench-jupyter-minimal-cpu-py311-ubi9@sha256:45ec6fc94d5f0eb1efff548687f4beacb2f5c4a1bef78a38b9475e1583536d7d
-              quay.io/opendatahub/odh-workbench-jupyter-minimal-cuda-py311-ubi9@sha256:b23028134c94c2392a74b89e62dc7f2b5223b15e1c1fb691c6c39a36a4149ee5
-              quay.io/opendatahub/odh-workbench-jupyter-datascience-cpu-py311-ubi9@sha256:97ac518d5982f0ad438b6c33f36162715be651fb4dbe1a80f972712997c0de22
-              quay.io/opendatahub/odh-workbench-jupyter-pytorch-cuda-py311-ubi9@sha256:b9245c43060321b3cb8261fee538765e1debe43e5546103fa30a7c61fdaec032
-              quay.io/opendatahub/odh-workbench-jupyter-tensorflow-cuda-py311-ubi9@sha256:9e40b024480c35d5c67114528ff28a87ff96add636bfdf9801099f581f53157e
+              registry.redhat.io/rhoai/odh-workbench-jupyter-minimal-cpu-py311-rhel9@sha256:2b00a5b676b07d4fd6ab894d5dcaeb5bf88ef35bde76cbf3b4c0951987e5aad6
+              registry.redhat.io/rhoai/odh-workbench-jupyter-minimal-cuda-py311-rhel9@sha256:481c5f3749efb85300ed6076a5b05ca5be1ceda17518791db3a67c7b1fa24941
+              registry.redhat.io/rhoai/odh-workbench-jupyter-datascience-cpu-py311-rhel9@sha256:bd6528eddad7106704c9f78bd25d47bd5a556ecc0e35db317a0e95428be6d025
+              registry.redhat.io/rhoai/odh-workbench-jupyter-pytorch-cuda-py311-rhel9@sha256:384f2ea2df8ccf1978ba633a0b32332e12a4c8d026967ff93e7b8fb0928c8265
+              registry.redhat.io/rhoai/odh-workbench-jupyter-tensorflow-cuda-py311-rhel9@sha256:a2f863e8df080b683f52453b3a3b8c1f70a50c9bbe9480d7a55da8f0d54fbee2
           # TODO: Executing keyword 'Login To Openshift' failed
           #- "tests/Tests/0500__ide/0501__ide_jupyterhub/test.robot"
           # Disabled: local-path PVCs have no real quota, so the notebook fills the whole
@@ -111,17 +110,17 @@ jobs:
           # Eventual solution: #54 (enforce real per-PVC quota, e.g. XFS project quotas
           # on a fixed-size backing filesystem), then re-enable this test.
           #- test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/test-filling-pvc.robot"
-          #  prepull_images: quay.io/opendatahub/odh-workbench-jupyter-minimal-cpu-py312-ubi9:TAG
+          #  prepull_images: registry.redhat.io/rhoai/odh-workbench-jupyter-minimal-cpu-py312-rhel9:TAG
           # Exercises 5 workbench image flavors in one file.
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/test-folder-permissions.robot"
             prepull_images: >-
-              quay.io/opendatahub/odh-workbench-jupyter-minimal-cpu-py312-ubi9:TAG
-              quay.io/opendatahub/odh-workbench-jupyter-minimal-cuda-py312-ubi9:TAG
-              quay.io/opendatahub/odh-workbench-jupyter-datascience-cpu-py312-ubi9:TAG
-              quay.io/opendatahub/odh-workbench-jupyter-pytorch-cuda-py312-ubi9:TAG
-              quay.io/opendatahub/odh-workbench-jupyter-tensorflow-cuda-py312-ubi9:TAG
+              registry.redhat.io/rhoai/odh-workbench-jupyter-minimal-cpu-py312-rhel9:TAG
+              registry.redhat.io/rhoai/odh-workbench-jupyter-minimal-cuda-py312-rhel9:TAG
+              registry.redhat.io/rhoai/odh-workbench-jupyter-datascience-cpu-py312-rhel9:TAG
+              registry.redhat.io/rhoai/odh-workbench-jupyter-pytorch-cuda-py312-rhel9:TAG
+              registry.redhat.io/rhoai/odh-workbench-jupyter-tensorflow-cuda-py312-rhel9:TAG
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/test-jupyterlab-flask-notebook.robot"
-            prepull_images: quay.io/opendatahub/odh-workbench-jupyter-datascience-cpu-py312-ubi9:TAG
+            prepull_images: registry.redhat.io/rhoai/odh-workbench-jupyter-datascience-cpu-py312-rhel9:TAG
           # TODO: Executing keyword 'Login To Openshift' failed
           #- "tests/Tests/0500__ide/0501__ide_jupyterhub/test-jupyterlab-notebook.robot"
           # TODO: Executing keyword 'Login To Openshift' failed
@@ -144,9 +143,9 @@ jobs:
             artifact_suffix: "sanity"
             extra_robot_args: "-i Sanity"
             prepull_images: >-
-              quay.io/opendatahub/odh-workbench-jupyter-minimal-cpu-py312-ubi9:TAG
-              quay.io/opendatahub/odh-workbench-jupyter-datascience-cpu-py312-ubi9:TAG
-              quay.io/opendatahub/odh-pipeline-runtime-datascience-cpu-py312-ubi9:TAG
+              registry.redhat.io/rhoai/odh-workbench-jupyter-minimal-cpu-py312-rhel9:TAG
+              registry.redhat.io/rhoai/odh-workbench-jupyter-datascience-cpu-py312-rhel9:TAG
+              registry.redhat.io/rhoai/odh-pipeline-runtime-datascience-cpu-py312-rhel9:TAG
           # Test B (Tier1, templated over PyTorch/TensorFlow/TrustyAI images): fails because
           # the TrustyAI image's cold pull can take ~5 minutes under CI I/O load, blowing the
           # robot test's fixed 5-minute workbench-spawn timeout. See
@@ -175,15 +174,15 @@ jobs:
             artifact_suffix: "tier1"
             extra_robot_args: "-i Tier1"
             prepull_images: >-
-              quay.io/opendatahub/odh-workbench-jupyter-pytorch-cuda-py312-ubi9:TAG
-              quay.io/opendatahub/odh-workbench-jupyter-tensorflow-cuda-py312-ubi9:TAG
-              quay.io/opendatahub/odh-workbench-jupyter-trustyai-cpu-py312-ubi9:TAG
-              quay.io/opendatahub/odh-workbench-jupyter-minimal-cpu-py312-ubi9:TAG
-              quay.io/opendatahub/odh-pipeline-runtime-datascience-cpu-py312-ubi9:TAG
+              registry.redhat.io/rhoai/odh-workbench-jupyter-pytorch-cuda-py312-rhel9:TAG
+              registry.redhat.io/rhoai/odh-workbench-jupyter-tensorflow-cuda-py312-rhel9:TAG
+              registry.redhat.io/rhoai/odh-workbench-jupyter-trustyai-cpu-py312-rhel9:TAG
+              registry.redhat.io/rhoai/odh-workbench-jupyter-minimal-cpu-py312-rhel9:TAG
+              registry.redhat.io/rhoai/odh-pipeline-runtime-datascience-cpu-py312-rhel9:TAG
 
           # my env does make everyone cluster-admin, so perms tests are meaningless
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/base-user-shutdown-test.robot"
-            prepull_images: quay.io/opendatahub/odh-workbench-jupyter-minimal-cpu-py312-ubi9:TAG
+            prepull_images: registry.redhat.io/rhoai/odh-workbench-jupyter-minimal-cpu-py312-rhel9:TAG
           # TODO: 9) error: the server doesn't have a resource type "group": 1 != 0
           #- "tests/Tests/0500__ide/0501__ide_jupyterhub/jupyterhub-user-access.robot"
 
@@ -204,7 +203,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           # Defaults track the rhoai-2.25 stable line to match our pinned deployment (workbench
-          # v1.36.0, dashboard v2.37.1-odh). master drifted: it requires extra test-variables and
+          # rhoai-2.25, dashboard v2.37.1-odh). master drifted: it requires extra test-variables and
           # a "Hardware profile" spawner UI our dashboard doesn't render. See issues #42, #45.
           # Override via workflow_dispatch inputs to test against a fork/branch without editing
           # this file - see #35.
@@ -247,6 +246,14 @@ jobs:
       - name: Pre-pull the kind image
         run: timeout 120s bash -c 'while ! docker pull docker.io/kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d; do sleep 1; done'
 
+      - name: Configure Kind registry authentication
+        id: kind-config
+        env:
+          REDHAT_REGISTRY_PULL_SECRET: ${{ secrets.REDHAT_REGISTRY_PULL_SECRET }}
+        run: |
+          components/kind-config-with-rhoai-registry.sh components/00-kind-cluster.yaml > "$RUNNER_TEMP/kind-cluster.yaml"
+          echo "path=$RUNNER_TEMP/kind-cluster.yaml" >> "$GITHUB_OUTPUT"
+
       - name: Kubernetes KinD Cluster
         id: kind-cluster
         uses: helm/kind-action@v1
@@ -268,7 +275,7 @@ jobs:
           # https://hub.docker.com/r/kindest/node/tags
           node_image: "docker.io/kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d"
           cluster_name: kind
-          config: components/00-kind-cluster.yaml
+          config: ${{ steps.kind-config.outputs.path }}
 
       # https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/#install-kubectl-binary-with-curl-on-linux
       - name: Install kubectl
@@ -295,6 +302,11 @@ jobs:
 
       - name: Verify kubectl version
         run: kubectl version --client
+
+      - name: Load RHOAI registry pull secret into Kind
+        env:
+          REDHAT_REGISTRY_PULL_SECRET: ${{ secrets.REDHAT_REGISTRY_PULL_SECRET }}
+        run: components/install-rhoai-registry-secret.sh
 
       # In-cluster image pre-pull via a DaemonSet, per the general approach from
       # RHOAIENG-56335 ("Increase in session startup due to latest image pull") and implemented

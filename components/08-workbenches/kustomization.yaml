@@ -13,8 +13,256 @@ resources:
   # have to use rhds manifests because some images have different names there
   # https://github.com/kubernetes-sigs/kustomize/blob/master/examples/remoteBuild.md#examples
 
-  # NOT USED, running command directly in deploy.py
-  - https://github.com/red-hat-data-services/notebooks//manifests/base/?timeout=90s&ref=main
+  # Productized RHOAI 2.25 manifests. The current (-n) image slots in
+  # params-latest.env are "dummy" placeholders in this branch; the local
+  # configMapGenerator below replaces them with the published v2.25 images,
+  # while the manifest's -n-1 digest pins remain untouched.
+  - https://github.com/red-hat-data-services/notebooks//manifests/base/?timeout=90s&ref=rhoai-2.25&depth=1&submodules=false
+
+generatorOptions:
+  disableNameSuffixHash: true
+
+configMapGenerator:
+  - name: notebook-image-params
+    behavior: merge
+    envs:
+      - rhoai-2.25-params.env
+
+replacements:
+- source:
+    fieldPath: data.odh-workbench-jupyter-minimal-cpu-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: s2i-minimal-notebook
+      version: v1
+- source:
+    fieldPath: data.odh-workbench-jupyter-datascience-cpu-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: s2i-generic-data-science-notebook
+      version: v1
+- source:
+    fieldPath: data.odh-workbench-jupyter-minimal-cuda-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: minimal-gpu
+      version: v1
+- source:
+    fieldPath: data.odh-workbench-jupyter-pytorch-cuda-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: pytorch
+      version: v1
+- source:
+    fieldPath: data.odh-workbench-jupyter-tensorflow-cuda-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: tensorflow
+      version: v1
+- source:
+    fieldPath: data.odh-workbench-jupyter-trustyai-cpu-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: odh-trustyai-notebook
+      version: v1
+- source:
+    fieldPath: data.odh-workbench-codeserver-datascience-cpu-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: code-server-notebook
+      version: v1
+- source:
+    fieldPath: data.odh-workbench-jupyter-minimal-rocm-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: jupyter-rocm-minimal
+      version: v1
+- source:
+    fieldPath: data.odh-workbench-jupyter-pytorch-rocm-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: jupyter-rocm-pytorch
+      version: v1
+- source:
+    fieldPath: data.odh-workbench-jupyter-tensorflow-rocm-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: jupyter-rocm-tensorflow
+      version: v1
+- source:
+    fieldPath: data.odh-workbench-jupyter-pytorch-llmcompressor-cuda-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: jupyter-pytorch-llmcompressor
+      version: v1
+- source:
+    fieldPath: data.odh-pipeline-runtime-minimal-cpu-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: runtime-minimal
+      version: v1
+- source:
+    fieldPath: data.odh-pipeline-runtime-datascience-cpu-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: runtime-datascience
+      version: v1
+- source:
+    fieldPath: data.odh-pipeline-runtime-pytorch-cuda-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: runtime-pytorch
+      version: v1
+- source:
+    fieldPath: data.odh-pipeline-runtime-pytorch-rocm-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: runtime-rocm-pytorch
+      version: v1
+- source:
+    fieldPath: data.odh-pipeline-runtime-tensorflow-cuda-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: runtime-tensorflow
+      version: v1
+- source:
+    fieldPath: data.odh-pipeline-runtime-tensorflow-rocm-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: runtime-rocm-tensorflow
+      version: v1
+- source:
+    fieldPath: data.odh-pipeline-runtime-pytorch-llmcompressor-cuda-py312-ubi9-n
+    kind: ConfigMap
+    name: notebook-image-params
+    version: v1
+  targets:
+  - fieldPaths:
+    - spec.tags.0.from.name
+    select:
+      group: image.openshift.io
+      kind: ImageStream
+      name: runtime-pytorch-llmcompressor
+      version: v1
 
 #  - git@github.com:rhoai-ide-konflux/notebooks.git/manifests/base/?ref=manifests&timeout=90s
 #  - minimal.yaml
