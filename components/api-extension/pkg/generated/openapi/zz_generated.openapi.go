@@ -114,7 +114,7 @@ func schema_pkg_apis_user_v1_User(ref common.ReferenceCallback) common.OpenAPIDe
 							Ref:     ref("k8s.io/apimachinery/pkg/apis/meta/v1.ObjectMeta"),
 						},
 					},
-					"spec": {
+					"identities": {
 						SchemaProps: spec.SchemaProps{
 							Type: []string{"array"},
 							Items: &spec.SchemaOrArray{
@@ -128,7 +128,7 @@ func schema_pkg_apis_user_v1_User(ref common.ReferenceCallback) common.OpenAPIDe
 							},
 						},
 					},
-					"status": {
+					"groups": {
 						SchemaProps: spec.SchemaProps{
 							Type: []string{"array"},
 							Items: &spec.SchemaOrArray{
