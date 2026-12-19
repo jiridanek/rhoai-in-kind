@@ -6,6 +6,13 @@ networking:
   apiServerPort: 6443
 nodes:
   - role: control-plane
+    # Relative to the directory kind is invoked from (the repo root in CI and
+    # in the documented local commands). This is the same file OpenShift's
+    # Machine Config Operator writes with the cluster-wide pull secret.
+    extraMounts:
+      - hostPath: secrets/rhoai-pull-secret.json
+        containerPath: /var/lib/kubelet/config.json
+        readOnly: true
     # Default kubelet behavior is serializeImagePulls: true (one image pull at a time,
     # node-wide, FIFO across every pod) - kind doesn't override this either. That queue isn't
     # priority-aware, so a background image-puller DaemonSet's large pulls queued ahead of

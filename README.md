@@ -82,6 +82,17 @@ mkdir -p ~/.config/containers && printf '[machine]\nrosetta = true\n' >> ~/.conf
 
 podman machine init --rootful --memory $((16 * 1024)) --cpus 4
 podman machine start
+
+# The Kind config mounts the cluster-wide registry credential into every node at
+# /var/lib/kubelet/config.json (mirroring OpenShift's global pull secret), so the file
+# must exist before the cluster is created. It is a dockerconfigjson document - the
+# auths entry must hold the actual base64 auth, not a reference to a credential helper.
+mkdir -p secrets
+umask 077
+jq -cn --arg username '<your registry.redhat.io username>' --arg password '<your token>' \
+  '{auths:{"registry.redhat.io":{username:$username,password:$password,auth:(($username+":"+$password)|@base64)}}}' \
+  > secrets/rhoai-pull-secret.json
+chmod 600 secrets/rhoai-pull-secret.json
 kind create cluster --config components/00-kind-cluster.yaml --image docker.io/kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d
 
 python3 components/deploy.py --workbench-branch=rhoai-2.25

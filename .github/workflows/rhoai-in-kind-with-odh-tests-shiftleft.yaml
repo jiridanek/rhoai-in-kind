@@ -70,13 +70,18 @@ jobs:
       - name: Pre-pull the kind image
         run: timeout 120s bash -c 'while ! docker pull docker.io/kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d; do sleep 1; done'
 
-      - name: Configure Kind registry authentication
-        id: kind-config
+      - name: Write RHOAI pull secret for Kind
         env:
           REDHAT_REGISTRY_PULL_SECRET: ${{ secrets.REDHAT_REGISTRY_PULL_SECRET }}
         run: |
-          components/kind-config-with-rhoai-registry.sh components/00-kind-cluster.yaml > "$RUNNER_TEMP/kind-cluster.yaml"
-          echo "path=$RUNNER_TEMP/kind-cluster.yaml" >> "$GITHUB_OUTPUT"
+          if [ -z "$REDHAT_REGISTRY_PULL_SECRET" ]; then
+            echo "REDHAT_REGISTRY_PULL_SECRET is not available" >&2
+            exit 1
+          fi
+          mkdir -p secrets
+          umask 077
+          printf '%s' "$REDHAT_REGISTRY_PULL_SECRET" > secrets/rhoai-pull-secret.json
+          chmod 600 secrets/rhoai-pull-secret.json
 
       - name: Kubernetes KinD Cluster
         id: kind-cluster
@@ -99,12 +104,7 @@ jobs:
           # https://hub.docker.com/r/kindest/node/tags
           node_image: "docker.io/kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d"
           cluster_name: kind
-          config: ${{ steps.kind-config.outputs.path }}
-
-      - name: Load RHOAI registry pull secret into Kind
-        env:
-          REDHAT_REGISTRY_PULL_SECRET: ${{ secrets.REDHAT_REGISTRY_PULL_SECRET }}
-        run: components/install-rhoai-registry-secret.sh
+          config: components/00-kind-cluster.yaml
 
       # ✘ Istiod encountered an error: failed to wait for resource: resources not ready after 5m0s: context deadline exceeded
       #    Deployment/istio-system/istiod (container failed to start: ImagePullBackOff: Back-off pulling image "docker.io/istio/pilot:1.25.1")Error: failed to install manifests: failed to wait for resource: resources not ready after 5m0s: context deadline exceeded
