@@ -21,21 +21,21 @@ resources:
   #- git@github.com:opendatahub-io/kubeflow.git/components/notebook-controller/config/overlays/openshift/
   #- git@github.com:opendatahub-io/kubeflow.git/components/odh-notebook-controller/config/base/
 
-  # v1.10.0-6 (the community tag matching opendatahub-community#183's "ODH 2.35.0 ~ rhoai-2.25"
-  # tracker) already contains RHOAIENG-32633 (renamed the Elyra runtime config's display_name
-  # from "Data Science Pipeline" to "AI Pipeline"), which Jira targets at rhoai-3.0, not 2.25 -
-  # it landed on main days before the community tag was cut, but isn't in the downstream 2.x
-  # scope. Verified directly against the real downstream red-hat-data-services/kubeflow
-  # `rhoai-2.25` branch: both controllers are pinned there to v1.10.0-5, and that build still
-  # says "Data Science Pipeline" (matching ods-ci's release-2.25 suite).
-  # https://github.com/opendatahub-io/kubeflow/releases/tag/v1.10.0-6
-  # https://github.com/opendatahub-io/opendatahub-community/issues/183#issuecomment-3339632379
-  # https://issues.redhat.com/browse/RHOAIENG-32633
-  - https://github.com/opendatahub-io/kubeflow//components/notebook-controller/config/overlays/openshift?ref=v1.10.0-5&submodules=false
-  - https://github.com/opendatahub-io/kubeflow//components/odh-notebook-controller/config/base?ref=v1.10.0-5&submodules=false
+  # Downstream RHOAI 2.25 controller manifests. Patch both controller Deployment
+  # images to registry.redhat.io RHOAI 2.25 digests while keeping
+  # quay.io/jdanek/origin-oauth-proxy:stable-2.x for --oauth-proxy-image.
+  - https://github.com/red-hat-data-services/kubeflow//components/notebook-controller/config/overlays/openshift?ref=rhoai-2.25&submodules=false
+  - https://github.com/red-hat-data-services/kubeflow//components/odh-notebook-controller/config/base?ref=rhoai-2.25&submodules=false
   - culler-config.yaml
 
 patches:
+  - target:
+      kind: Deployment
+      name: notebook-controller-deployment
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/image
+        value: registry.redhat.io/rhoai/odh-kf-notebook-controller-rhel9@sha256:7ff93ef7414fd1eaf1207d8506263c51950b53cf1852eb5d2a86f69c25a48129
   - target:
       kind: Deployment
       name: odh-notebook-controller-manager
@@ -43,6 +43,13 @@ patches:
       - op: replace
         path: /spec/template/spec/containers/0/args/1
         value: quay.io/jdanek/origin-oauth-proxy:stable-2.x
+  - target:
+      kind: Deployment
+      name: odh-notebook-controller-manager
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/image
+        value: registry.redhat.io/rhoai/odh-notebook-controller-rhel9@sha256:287b8ad5130bf925586971a46a671d6179fe88b3c1b031856ba58d57f967c04e
   # ods-ci relies on this label in culler.robot tests
   # oc get pod -l component.opendatahub.io/name=kf-notebook-controller -n redhat-ods-applications
   - target:

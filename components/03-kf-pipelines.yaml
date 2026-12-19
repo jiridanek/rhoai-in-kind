@@ -26,13 +26,14 @@ spec:
     server: https://kubernetes.default.svc
     namespace: redhat-ods-applications
   source:
-    repoURL: https://github.com/opendatahub-io/data-science-pipelines-operator.git
+    repoURL: https://github.com/red-hat-data-services/data-science-pipelines-operator.git
     path: config/overlays/rhoai
-    # can't use stable-2.x because there images aren't pinned, use :latest
-    #  https://github.com/opendatahub-io/data-science-pipelines-operator/blob/stable-2.x/config/base/params.env
-    # v2.15.1 is what rhoai-2.25 actually ships, per
-    #  https://github.com/opendatahub-io/opendatahub-community/issues/183#issuecomment-3351838012
-    targetRevision: v2.15.1
+    # Downstream RHOAI 2.25 manifests. Patch the dspo-parameters ConfigMap (the
+    # single source DSPO's viper config and env vars derive from) with RHOAI 2.25
+    # digest pins, and the manager Deployment image directly (its IMAGES_DSPO
+    # var is never substituted downstream). quay.io/jdanek/origin-oauth-proxy:stable-2.x
+    # is kept for IMAGES_OAUTHPROXY.
+    targetRevision: rhoai-2.25
     kustomize:
       patches:
         - target:
@@ -44,31 +45,77 @@ spec:
             - op: replace
               path: /spec/template/spec/securityContext/runAsNonRoot
               value: false
+        # The dspo-parameters ConfigMap is DSPO's single source of truth for images:
+        # kustomize vars substitute its data into both the manager Deployment env
+        # and the dspo-config config.yaml that DSPO's viper reads at runtime.
+        #
+        # Patching the manager env instead silently misses viper's camelCase keys:
+        # DSPO's main.go initConfig() enables viper.AutomaticEnv() with a "." -> "_"
+        # key replacer, so viper.Get("Images.LauncherImage") only ever sees env
+        # IMAGES_LAUNCHERIMAGE - never the upstream-style IMAGES_LAUNCHER that the
+        # base manifests feed through kustomize vars. Keys that match no env var fall
+        # back to the config.yaml values rendered from upstream params.env, where
+        # ds-pipelines-driver:latest now resolves to 3.x code that exits with code 2
+        # on every PipelineRun. Patching the ConfigMap fixes both layers at once.
+        - target:
+            version: v1
+            kind: ConfigMap
+            name: dspo-parameters
+          patch: |-
+            - op: replace
+              path: /data/IMAGES_DSPO
+              value: registry.redhat.io/rhoai/odh-data-science-pipelines-operator-controller-rhel9@sha256:21df3ba2d2c00f508419c3ff364ea71fded7fc5e64acfa97abb95a943fa9a584
+            - op: replace
+              path: /data/IMAGES_APISERVER
+              value: registry.redhat.io/rhoai/odh-ml-pipelines-api-server-v2-rhel9@sha256:e278fc42dac9ff95a929f1f716e0e1cca469c73dcac4a5bfefa13937e22917c9
+            - op: replace
+              path: /data/IMAGES_PERSISTENCEAGENT
+              value: registry.redhat.io/rhoai/odh-ml-pipelines-persistenceagent-v2-rhel9@sha256:4366afbe245b1f8b002b36f8fdb952d7222258520ecea8f964693b819bc1e537
+            - op: replace
+              path: /data/IMAGES_SCHEDULEDWORKFLOW
+              value: registry.redhat.io/rhoai/odh-ml-pipelines-scheduledworkflow-v2-rhel9@sha256:a09665e0556e5f64f3d584eee5dd7832d78aacfc1e4b17f1a69741f283488bc7
+            - op: replace
+              path: /data/IMAGES_LAUNCHER
+              value: registry.redhat.io/rhoai/odh-ml-pipelines-launcher-rhel9@sha256:df24b0d466cef55f650399a43d02c6ffd4c444c9dc3c5f612ab8250bda230160
+            - op: replace
+              path: /data/IMAGES_DRIVER
+              value: registry.redhat.io/rhoai/odh-ml-pipelines-driver-rhel9@sha256:020635d10527d8f900b9eca168876244cb9ed3377af2b16e53d1aad036091430
+            - op: replace
+              path: /data/IMAGES_PIPELINESRUNTIMEGENERIC
+              value: registry.redhat.io/rhoai/odh-ml-pipelines-runtime-generic-rhel9@sha256:b1f9c5b895036566b3c80a0048faac57165d43d946d53a1db99832b11a8e365d
+            - op: replace
+              path: /data/IMAGES_ARGO_WORKFLOWCONTROLLER
+              value: registry.redhat.io/rhoai/odh-data-science-pipelines-argo-workflowcontroller-rhel9@sha256:69e44f7da5af3141ef67ed0641a03ab9de25bc63e041b7d91ad7d4e7af29b1b7
+            - op: replace
+              path: /data/IMAGES_ARGO_EXEC
+              value: registry.redhat.io/rhoai/odh-data-science-pipelines-argo-argoexec-rhel9@sha256:f224b52cc1e83ed3390c9c761d5bde628ddb20e25f76e1ddd385915882770da3
+            - op: replace
+              path: /data/IMAGES_MLMDGRPC
+              value: registry.redhat.io/rhoai/odh-mlmd-grpc-server-rhel9@sha256:560af697f7440cc69805faf29ec626e2452c8e0f1f010cf8c5e178ba5b5c8131
+            - op: replace
+              path: /data/IMAGES_MLMDENVOY
+              value: registry.redhat.io/openshift-service-mesh/proxyv2-rhel9@sha256:f342f06f4ebdbad82d5bcd8c287f0edaf627703442dbda7238adde13349bb893
+            - op: replace
+              path: /data/IMAGES_OAUTHPROXY
+              value: quay.io/jdanek/origin-oauth-proxy:stable-2.x
+            - op: replace
+              path: /data/IMAGES_MARIADB
+              value: registry.redhat.io/rhel9/mariadb-105@sha256:23a6a3b706da98d551d4402b85b92b65d6a9908ade5dad7273ab8a8fcaa3febd
+            - op: replace
+              path: /data/IMAGES_TOOLBOX
+              value: registry.redhat.io/ubi9/toolbox@sha256:1267dd1b7a41ef0ebe11f54fe9ed418145f88705496ddecf087745607edb25ae
+            - op: replace
+              path: /data/IMAGES_RHELAI
+              value: registry.redhat.io/rhelai1/instructlab-nvidia-rhel9@sha256:e6e68c4cbab408b87ae76dda7590b1855e499c83f48306c0390c843b9acc1e1a
         - target:
             group: apps
             version: v1
             kind: Deployment
             name: data-science-pipelines-operator-controller-manager
-          # value: quay.io/openshift/origin-oauth-proxy@sha256:1ece77d14a685ef2397c3a327844eea45ded00c95471e9e333e35ef3860b1895
-          # https://redhat-internal.slack.com/archives/C07K6N96FS4/p1759953469571239
           patch: |-
-            apiVersion: apps/v1
-            kind: Deployment
-            metadata:
-              name: data-science-pipelines-operator-controller-manager
-              namespace: redhat-ods-applications
-            spec:
-              template:
-                spec:
-                  containers:
-                  - name: manager
-                    env:
-                      - name: IMAGES_MLMDENVOY
-                        value: quay.io/maistra/proxyv2-ubi8:2.5.0
-                      - name: IMAGES_OAUTHPROXY
-                        value: quay.io/jdanek/origin-oauth-proxy:stable-2.x
-                      - name: IMAGES_MARIADB
-                        value: quay.io/fedora/mariadb-103:latest
+            - op: replace
+              path: /spec/template/spec/containers/0/image
+              value: registry.redhat.io/rhoai/odh-data-science-pipelines-operator-controller-rhel9@sha256:21df3ba2d2c00f508419c3ff364ea71fded7fc5e64acfa97abb95a943fa9a584
 
 # The below patch would work too, but the above is easier to keep up-to-date
 # NOTE: in either case there would be _no_ warning if container or env variables are ever renamed in kf-pipelines
@@ -80,5 +127,5 @@ spec:
 #                name: IMAGES_APISERVER
 #                value: ...
 
-# I need to override https://github.com/opendatahub-io/data-science-pipelines-operator/blob/stable-2.x/config/base/params.env
-#  values because they use :latest, which is now 3.x stuff
+# The downstream rhoai-2.25 params.env uses :latest placeholders, so all
+# image values are overridden above with RHOAI 2.25 references.
