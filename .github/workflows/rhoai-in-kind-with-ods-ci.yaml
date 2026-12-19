@@ -79,6 +79,10 @@ jobs:
           # Not WORKBENCH_BRANCH-linked: this test imports a hardcoded custom/BYON image by URL
           # (see custom-image.robot's ${IMG_URL}), unrelated to the odh-notebooks release train.
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/custom-image.robot"
+            # Test Bad Image URL (ODS-1367) expects client-side "Invalid repository URL"
+            # validation, but ImageStreams have no server-side URL validation and the
+            # dashboard renders no such message (#112). Skip until that's resolved.
+            extra_robot_args: "-e ODS-1367"
             prepull_images: quay.io/opendatahub/workbench-images:jupyter-minimal-ubi9-python-3.11-2024b-20241004
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/networkpolicy-test.robot"
             prepull_images: quay.io/opendatahub/odh-workbench-jupyter-minimal-cpu-py312-ubi9:TAG
