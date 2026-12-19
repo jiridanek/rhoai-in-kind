@@ -106,7 +106,7 @@ python3 components/deploy.py --workbench-branch=v1.36.0
 >
 > With Rosetta on, the amd64 images run as-is. As an alternative you can build `api-extension`
 > natively for arm64:
-> `podman build --platform linux/arm64 -t quay.io/jdanek/api-extension:latest -f components/api-extension/Dockerfile components/api-extension/` then `kind load docker-image quay.io/jdanek/api-extension:latest`.
+> `podman build --platform linux/arm64 -t quay.io/jdanek/api-extension:stable-2.x -f components/api-extension/Dockerfile components/api-extension/` then `kind load docker-image quay.io/jdanek/api-extension:stable-2.x`.
 >
 > See [macOS Podman + Rosetta setup](https://github.com/opendatahub-io/notebooks/blob/main/docs/macos-podman-rosetta.md).
 
