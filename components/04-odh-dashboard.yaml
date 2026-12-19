@@ -76,6 +76,53 @@ spec:
             - op: replace
               path: /data/model-registry-ui-image
               value: registry.redhat.io/rhoai/odh-mod-arch-model-registry-rhel9@sha256:c03658aa276becbbc27015e126d76ebb41ac7f38c819b388824f5d02a33e9ef5
+        # The rhoai-2.25 productization dropped the ClusterRole's core-resources rule
+        # (configmaps/persistentvolumeclaims/secrets) that the community build had - real
+        # RHOAI deployments get it from operator-provisioned RBAC we don't run. Without it,
+        # the backend's spawn-time PVC read (readNamespacedPersistentVolumeClaim) and the
+        # env-var configmap/secret lookups in rhods-notebooks fail with 403, so every
+        # POST /api/notebooks returns 400 and no notebook is ever created. The verbs below
+        # mirror rhods-operator's notebooksRBACRules() (dashboard_controller_actions.go),
+        # which grants the dashboard exactly what its spawn flow uses: PVC create+get
+        # (readNamespacedPersistentVolumeClaim/createNamespacedPersistentVolumeClaim) and
+        # env-var configmap/secret create+get+update (verifyEnvVars). The ClusterRole
+        # binding is cluster-wide, so a namespaced-Role refinement is tracked in #127.
+        - patch: |-
+            - op: add
+              path: /rules/-
+              value:
+                apiGroups:
+                - ''
+                resources:
+                - persistentvolumeclaims
+                verbs:
+                - create
+                - get
+            - op: add
+              path: /rules/-
+              value:
+                apiGroups:
+                - ''
+                resources:
+                - configmaps
+                verbs:
+                - create
+                - get
+                - update
+            - op: add
+              path: /rules/-
+              value:
+                apiGroups:
+                - ''
+                resources:
+                - secrets
+                verbs:
+                - create
+                - get
+                - update
+          target:
+            kind: ClusterRole
+            name: rhods-dashboard
         - patch: |-
             - op: add
               path: /rules/-
