@@ -23,4 +23,4 @@ jobs:
 
       # Build only for now; publishing needs Quay credentials (not configured yet).
       - name: Build api-extension image
-        run: docker build --platform linux/amd64 -t quay.io/jdanek/api-extension:latest -f components/api-extension/Dockerfile components/api-extension/
+        run: docker build --platform linux/amd64 -t quay.io/jdanek/api-extension:stable-2.x -f components/api-extension/Dockerfile components/api-extension/

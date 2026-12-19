@@ -12,9 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# podman build -t quay.io/jdanek/api-extension:latest -f components/api-extension/Dockerfile components/api-extension/
-# podman push quay.io/jdanek/api-extension:latest
-# kind load docker-image quay.io/jdanek/api-extension:latest
+# podman build -t quay.io/jdanek/api-extension:stable-2.x -f components/api-extension/Dockerfile components/api-extension/
+# podman push quay.io/jdanek/api-extension:stable-2.x
+# kind load docker-image quay.io/jdanek/api-extension:stable-2.x
 
 FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26 AS builder
 ARG TARGETOS

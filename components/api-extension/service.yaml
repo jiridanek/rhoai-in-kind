@@ -137,7 +137,7 @@ spec:
     spec:
       containers:
         - args: ["--v=7"]
-          image: quay.io/jdanek/api-extension:latest
+          image: quay.io/jdanek/api-extension:stable-2.x
           imagePullPolicy: IfNotPresent
           name: console
           ports:
