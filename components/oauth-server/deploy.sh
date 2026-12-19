@@ -8,6 +8,6 @@ if ! command -v podman &> /dev/null; then
     exit
 fi
 
-podman build -t quay.io/jdanek/oauth-server:latest -f ${SCRIPT_DIR}/Dockerfile ${SCRIPT_DIR}/
-podman push quay.io/jdanek/oauth-server:latest
-kind load docker-image quay.io/jdanek/oauth-server:latest
+podman build -t quay.io/jdanek/oauth-server:stable-2.x -f ${SCRIPT_DIR}/Dockerfile ${SCRIPT_DIR}/
+podman push quay.io/jdanek/oauth-server:stable-2.x
+kind load docker-image quay.io/jdanek/oauth-server:stable-2.x

@@ -66,7 +66,7 @@ spec:
                       - name: IMAGES_MLMDENVOY
                         value: quay.io/maistra/proxyv2-ubi8:2.5.0
                       - name: IMAGES_OAUTHPROXY
-                        value: quay.io/jdanek/origin-oauth-proxy
+                        value: quay.io/jdanek/origin-oauth-proxy:stable-2.x
                       - name: IMAGES_MARIADB
                         value: quay.io/fedora/mariadb-103:latest
 

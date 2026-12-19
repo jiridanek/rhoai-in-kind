@@ -98,10 +98,10 @@ spec:
 #            kind: Deployment
 #            name: rhods-dashboard
       images:
-        # - registry.redhat.io/openshift4/ose-oauth-proxy=quay.io/jdanek/origin-oauth-proxy:latest
+        # - registry.redhat.io/openshift4/ose-oauth-proxy=quay.io/jdanek/origin-oauth-proxy:stable-2.x
         # when there's digest, we must specify full digest, how annoying, see patch above
-        - registry.redhat.io/openshift4/ose-oauth-proxy-rhel9@sha256:ca21e218e26c46e3c63d926241846f8f307fd4a586cc4b04147da49af6018ef5=quay.io/jdanek/origin-oauth-proxy:latest
-        - registry.redhat.io/openshift4/ose-oauth-proxy@sha256:4f8d66597feeb32bb18699326029f9a71a5aca4a57679d636b876377c2e95695=quay.io/jdanek/origin-oauth-proxy:latest
+        - registry.redhat.io/openshift4/ose-oauth-proxy-rhel9@sha256:ca21e218e26c46e3c63d926241846f8f307fd4a586cc4b04147da49af6018ef5=quay.io/jdanek/origin-oauth-proxy:stable-2.x
+        - registry.redhat.io/openshift4/ose-oauth-proxy@sha256:4f8d66597feeb32bb18699326029f9a71a5aca4a57679d636b876377c2e95695=quay.io/jdanek/origin-oauth-proxy:stable-2.x
 #        - quay.io/opendatahub/odh-dashboard=quay.io/opendatahub/odh-dashboard:v2.38.2-odh
         - quay.io/opendatahub/odh-dashboard=quay.io/opendatahub/odh-dashboard:v2.37.1-odh
       replicas:

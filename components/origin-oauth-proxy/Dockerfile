@@ -1,7 +1,7 @@
 # https://quay.io/repository/jdanek/origin-oauth-proxy?tab=builds
 
-# podman build -t quay.io/jdanek/origin-oauth-proxy components/origin-oauth-proxy
-# kind load docker-image quay.io/jdanek/origin-oauth-proxy
+# podman build -t quay.io/jdanek/origin-oauth-proxy:stable-2.x components/origin-oauth-proxy
+# kind load docker-image quay.io/jdanek/origin-oauth-proxy:stable-2.x
 
 FROM quay.io/openshift/origin-oauth-proxy@sha256:1ece77d14a685ef2397c3a327844eea45ded00c95471e9e333e35ef3860b1895
 

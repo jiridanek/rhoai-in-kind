@@ -42,7 +42,7 @@ patches:
     patch: |-
       - op: replace
         path: /spec/template/spec/containers/0/args/1
-        value: quay.io/jdanek/origin-oauth-proxy:latest
+        value: quay.io/jdanek/origin-oauth-proxy:stable-2.x
   # ods-ci relies on this label in culler.robot tests
   # oc get pod -l component.opendatahub.io/name=kf-notebook-controller -n redhat-ods-applications
   - target:
@@ -71,7 +71,7 @@ patches:
 #      targetRevision: HEAD
 #      kustomize:
 #        images:
-#          - registry.redhat.io/openshift4/ose-oauth-proxy=quay.io/jdanek/origin-oauth-proxy:latest
+#          - registry.redhat.io/openshift4/ose-oauth-proxy=quay.io/jdanek/origin-oauth-proxy:stable-2.x
 #        replicas:
 #          - name: rhods-dashboard
 #            count: 1
@@ -80,7 +80,7 @@ patches:
 #      targetRevision: HEAD
 #      kustomize:
 #        images:
-#          - registry.redhat.io/openshift4/ose-oauth-proxy=quay.io/jdanek/origin-oauth-proxy:latest
+#          - registry.redhat.io/openshift4/ose-oauth-proxy=quay.io/jdanek/origin-oauth-proxy:stable-2.x
 #        replicas:
 #          - name: rhods-dashboard
 #            count: 1
