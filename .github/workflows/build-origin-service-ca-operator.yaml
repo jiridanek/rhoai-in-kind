@@ -1,0 +1,26 @@
+name: build-origin-service-ca-operator
+
+on:
+  pull_request:
+    paths: &origin_service_ca_operator_paths
+      - components/05-ca-operator/**
+      - .github/workflows/build-origin-service-ca-operator.yaml
+  # only main: a same-repo branch PR otherwise triggers this twice (push + pull_request). See #46
+  push:
+    branches: [main]
+    paths: *origin_service_ca_operator_paths
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      # Build only for now; publishing needs Quay credentials (not configured yet).
+      - name: Build origin-service-ca-operator image
+        run: docker build --platform linux/amd64 -t quay.io/jdanek/origin-service-ca-operator:stable-2.x -f components/05-ca-operator/Dockerfile components/05-ca-operator/
