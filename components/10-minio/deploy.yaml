@@ -98,7 +98,7 @@ spec:
           # upstream repo is archived. Chainguard's build is the same MinIO server
           # (entrypoint /usr/bin/minio, so no shell wrapper needed), just maintained
           # and pullable. See issue #109.
-          image: cgr.dev/chainguard/minio:latest@sha256:aec6e04aa0c18ee6a278972f58059fa14c46966853eaf4226c643c155673b014
+          image: cgr.dev/chainguard/minio:latest@sha256:a9e0dbb756a51d4fdbf529f1b8918ef497578517cb964d9a1c57ab7978dacd4a
           name: minio
           ports:
             - containerPort: 9000
