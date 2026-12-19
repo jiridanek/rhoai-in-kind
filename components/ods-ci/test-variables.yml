@@ -100,4 +100,8 @@ OCP_CONSOLE_URL: https://console-openshift-console.apps.some-cluster.some-platfo
 #OCP_API_URL: https://api.some-cluster.some-platform.rh-ods.com:6443
 RHODS_PROMETHEUS_URL: PROMETHEUS_URL
 RHODS_PROMETHEUS_TOKEN: PROMETHEUS_TOKEN
-ODH_DASHBOARD_PROJECT_NAME: Open Data Hub
+# The RHOAI productized dashboard (registry.redhat.io/rhoai/odh-dashboard-rhel9) bakes
+# ODH_PRODUCT_NAME="Red Hat OpenShift AI" into document.title and the logo alt text at
+# build time (Dockerfile.konflux -> htmlWebpackPlugin), so ods-ci's suite setup title check
+# must expect the product name, not the community "Open Data Hub" default it overwrites.
+ODH_DASHBOARD_PROJECT_NAME: Red Hat OpenShift AI
