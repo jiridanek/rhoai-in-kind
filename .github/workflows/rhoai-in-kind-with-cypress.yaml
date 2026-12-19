@@ -122,7 +122,13 @@ jobs:
         run: |
           set -Eeuxo pipefail
           timeout 120s bash -c 'while ! docker pull docker.io/istio/pilot:1.26.2; do sleep 1; done'
-          kind load docker-image docker.io/istio/pilot:1.26.2
+          # `kind load docker-image` imports via `ctr images import --all-platforms`, which
+          # fails on Docker 29's containerd image store: `docker save` emits an OCI index
+          # that still references the arm64 manifest, but only amd64 content was pulled, so
+          # the arm64 blob is missing ("ctr: content digest ... not found", see
+          # https://github.com/kubernetes-sigs/kind/issues/4224). Import without
+          # --all-platforms so ctr only resolves the platform present in the archive.
+          docker save docker.io/istio/pilot:1.26.2 | docker exec -i kind-control-plane ctr --namespace=k8s.io images import --digests -
 
       - name: Deploy stuff into Kubernetes
         run: uv run --no-sync components/deploy.py --workbench-branch=${{ matrix.workbench_branch }}
