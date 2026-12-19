@@ -71,8 +71,7 @@ Therefore, what's missing from OpenShift and is required needs to be poly-filled
 
 Might get out-of-date, see .github/workflows/rhoai-in-kind.yaml for authoritative steps.
 
-For `rhoai-2.25`, use [notebooks tag v1.36.0](https://github.com/opendatahub-io/notebooks/releases/tag/v1.36.0).
-This is what went into the [corresponding ODH release](https://github.com/opendatahub-io/opendatahub-community/issues/183#issuecomment-3351838012)
+Workbenches deploy the productized [red-hat-data-services/notebooks](https://github.com/red-hat-data-services/notebooks/tree/rhoai-2.25) `rhoai-2.25` manifests (`registry.redhat.io/rhoai` images).
 
 ```shell
 # On Apple Silicon, enable Rosetta so the VM can run the amd64-only images (see note below).
@@ -85,7 +84,7 @@ podman machine init --rootful --memory $((16 * 1024)) --cpus 4
 podman machine start
 kind create cluster --config components/00-kind-cluster.yaml --image docker.io/kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d
 
-python3 components/deploy.py --workbench-branch=v1.36.0
+python3 components/deploy.py --workbench-branch=rhoai-2.25
 ```
 
 > **Apple Silicon (arm64) note:** several images deployed here are published for `amd64`

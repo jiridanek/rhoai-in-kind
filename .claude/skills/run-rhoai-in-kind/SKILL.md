@@ -66,7 +66,7 @@ Deploy the stack, then drive the resulting dashboard with the Playwright
 script:
 
 ```bash
-.venv/bin/python3 components/deploy.py --workbench-branch=v1.36.0
+.venv/bin/python3 components/deploy.py --workbench-branch=rhoai-2.25
 ```
 
 Takes several minutes (Kyverno, Istio, ArgoCD-synced ODH Dashboard,
