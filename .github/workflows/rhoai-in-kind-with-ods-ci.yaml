@@ -96,8 +96,12 @@ jobs:
               quay.io/opendatahub/odh-workbench-jupyter-tensorflow-cuda-py311-ubi9@sha256:9e40b024480c35d5c67114528ff28a87ff96add636bfdf9801099f581f53157e
           # TODO: Executing keyword 'Login To Openshift' failed
           #- "tests/Tests/0500__ide/0501__ide_jupyterhub/test.robot"
-          - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/test-filling-pvc.robot"
-            prepull_images: quay.io/opendatahub/odh-workbench-jupyter-minimal-cpu-py312-ubi9:TAG
+          # Disabled: local-path PVCs have no real quota, so the notebook fills the whole
+          # runner disk instead of a small PVC, crashing Chrome / starving the job.
+          # Eventual solution: #54 (enforce real per-PVC quota, e.g. XFS project quotas
+          # on a fixed-size backing filesystem), then re-enable this test.
+          #- test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/test-filling-pvc.robot"
+          #  prepull_images: quay.io/opendatahub/odh-workbench-jupyter-minimal-cpu-py312-ubi9:TAG
           # Exercises 5 workbench image flavors in one file.
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/test-folder-permissions.robot"
             prepull_images: >-
