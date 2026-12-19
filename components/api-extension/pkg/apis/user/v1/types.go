@@ -36,6 +36,6 @@ type User struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty" protobuf:"bytes,1,opt,name=metadata"`
 
-	Identities []string `json:"spec,omitempty" protobuf:"bytes,2,opt,name=identities"`
-	Groups     []string `json:"status,omitempty" protobuf:"bytes,3,opt,name=groups"`
+	Identities []string `json:"identities,omitempty" protobuf:"bytes,2,opt,name=identities"`
+	Groups     []string `json:"groups,omitempty" protobuf:"bytes,3,opt,name=groups"`
 }

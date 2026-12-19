@@ -37,7 +37,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/klog/v2"
 
-	appsv1 "api-extension/pkg/apis/user/v1"
+	userv1 "github.com/openshift/api/user/v1"
 	//"github.com/aenix-io/cozystack/pkg/config"
 	// Importing API errors package to construct appropriate error responses
 	//apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -85,12 +85,12 @@ func NewREST(config *restclient.Config) *REST {
 	return &REST{
 		client: dynamicClient,
 		gvr: schema.GroupVersionResource{
-			Group:    appsv1.GroupName,
+			Group:    userv1.GroupName,
 			Version:  "v1",
 			Resource: "Users",
 		},
 		gvk: schema.GroupVersion{
-			Group:   appsv1.GroupName,
+			Group:   userv1.GroupName,
 			Version: "v1",
 		}.WithKind("User"),
 		kindName: "User",
@@ -147,7 +147,7 @@ func (r *REST) Get(ctx context.Context, name string, options *metav1.GetOptions)
 	klog.V(4).Infof("Request received from user: %s", requestingUsername)
 
 	// Convert HelmRelease to Application
-	convertedApp := appsv1.User{
+	convertedApp := userv1.User{
 		TypeMeta: metav1.TypeMeta{
 			Kind:       "User",
 			APIVersion: "user.openshift.io/v1",
@@ -292,14 +292,14 @@ func (r *REST) ConvertToTable(ctx context.Context, object runtime.Object, tableO
 	var table metav1.Table
 
 	switch obj := object.(type) {
-	case *appsv1.UserList:
+	case *userv1.UserList:
 		table = r.buildTableFromApplications(obj.Items)
 		table.ListMeta.ResourceVersion = obj.ListMeta.ResourceVersion
-	case *appsv1.User:
+	case *userv1.User:
 		table = r.buildTableFromApplication(*obj)
 		table.ListMeta.ResourceVersion = obj.GetResourceVersion()
 	case *unstructured.Unstructured:
-		var app appsv1.User
+		var app userv1.User
 		err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.UnstructuredContent(), &app)
 		if err != nil {
 			klog.Errorf("Failed to convert Unstructured to Application: %v", err)
@@ -334,7 +334,7 @@ func (r *REST) ConvertToTable(ctx context.Context, object runtime.Object, tableO
 }
 
 // buildTableFromApplications constructs a table from a list of Applications
-func (r *REST) buildTableFromApplications(apps []appsv1.User) metav1.Table {
+func (r *REST) buildTableFromApplications(apps []userv1.User) metav1.Table {
 	table := metav1.Table{
 		ColumnDefinitions: []metav1.TableColumnDefinition{
 			{Name: "NAME", Type: "string", Description: "Name of the Application", Priority: 0},
@@ -358,7 +358,7 @@ func (r *REST) buildTableFromApplications(apps []appsv1.User) metav1.Table {
 }
 
 // buildTableFromApplication constructs a table from a single Application
-func (r *REST) buildTableFromApplication(app appsv1.User) metav1.Table {
+func (r *REST) buildTableFromApplication(app userv1.User) metav1.Table {
 	table := metav1.Table{
 		ColumnDefinitions: []metav1.TableColumnDefinition{
 			{Name: "NAME", Type: "string", Description: "Name of the Application", Priority: 0},
@@ -386,12 +386,12 @@ func (r *REST) Destroy() {
 
 // New creates a new instance of Application
 func (r *REST) New() runtime.Object {
-	return &appsv1.User{}
+	return &userv1.User{}
 }
 
 // NewList returns an empty list of Application objects
 func (r *REST) NewList() runtime.Object {
-	return &appsv1.UserList{}
+	return &userv1.UserList{}
 }
 
 // Kind returns the resource kind used for API discovery
