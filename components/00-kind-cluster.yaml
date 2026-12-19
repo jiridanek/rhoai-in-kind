@@ -19,12 +19,20 @@ nodes:
         serializeImagePulls: false
         maxParallelImagePulls: 6
     extraPortMappings:
+      # Bind to loopback explicitly. GitHub-hosted runners (Azure westus2, ubuntu-24.04/26.04)
+      # run HCA's outbound-proxy on 127.0.0.2:443 from boot, which makes Docker's default
+      # wildcard bind to 0.0.0.0:443 fail with "address already in use" (actions/runner-images
+      # #15496). A 127.0.0.1 bind does not conflict with a 127.0.0.2 listener, and all
+      # consumers use 127.0.0.1.sslip.io URLs, so nothing else needs to change.
       - containerPort: 30207
         hostPort: 15021
+        listenAddress: "127.0.0.1"
         protocol: TCP
       - containerPort: 32751
         hostPort: 80
+        listenAddress: "127.0.0.1"
         protocol: TCP
       - containerPort: 30730
         hostPort: 443
+        listenAddress: "127.0.0.1"
         protocol: TCP
