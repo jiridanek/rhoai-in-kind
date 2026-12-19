@@ -66,9 +66,15 @@ jobs:
             prepull_images: quay.io/opendatahub/odh-workbench-jupyter-minimal-cpu-py312-ubi9:TAG
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/minimal-vscode-test.robot"
             prepull_images: quay.io/opendatahub/odh-workbench-codeserver-datascience-cpu-py312-ubi9:TAG
+          # TensorBoard tests disabled: duplicate xprof distributions make TensorBoard
+          # exit at startup (RHAIENG-600, closed Won't Do), and the tests are unmaintained
+          # (RHOAIENG-99250, RHOAIENG-97974). Exclude only the TensorBoard cases by their
+          # ODS tags so the remaining spawn/workload tests in these files still run.
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/minimal-pytorch-test.robot"
+            extra_robot_args: "-e ODS-1414"
             prepull_images: quay.io/opendatahub/odh-workbench-jupyter-pytorch-cuda-py312-ubi9:TAG
           - test_case: "tests/Tests/0500__ide/0501__ide_jupyterhub/minimal-tensorflow-test.robot"
+            extra_robot_args: "-e ODS-1413"
             prepull_images: quay.io/opendatahub/odh-workbench-jupyter-tensorflow-cuda-py312-ubi9:TAG
           # Not WORKBENCH_BRANCH-linked: this test imports a hardcoded custom/BYON image by URL
           # (see custom-image.robot's ${IMG_URL}), unrelated to the odh-notebooks release train.
