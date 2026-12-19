@@ -1,0 +1,26 @@
+name: build-origin-oauth-proxy
+
+on:
+  pull_request:
+    paths: &origin_oauth_proxy_paths
+      - components/origin-oauth-proxy/**
+      - .github/workflows/build-origin-oauth-proxy.yaml
+  # only main: a same-repo branch PR otherwise triggers this twice (push + pull_request). See #46
+  push:
+    branches: [main]
+    paths: *origin_oauth_proxy_paths
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      # Build only for now; publishing needs Quay credentials (not configured yet).
+      - name: Build origin-oauth-proxy image
+        run: docker build --platform linux/amd64 -t quay.io/jdanek/origin-oauth-proxy:stable-2.x -f components/origin-oauth-proxy/Dockerfile components/origin-oauth-proxy/
