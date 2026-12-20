@@ -54,7 +54,22 @@ def ca_issuer():
     sh("timeout 30s bash -c 'while ! kubectl apply -f my-cluster-ca-issuer.yaml; do sleep 1; done'")
 
     # todo: remove dns name from cacert?
-    sh("openssl req -x509 -new -nodes -keyout ca.key -sha256 -days 3650 -out ca.crt -subj '/CN=My Cluster CA' -addext 'subjectAltName = DNS:*.apps.127.0.0.1.sslip.io'")
+    # Issue #94: macOS /usr/bin/openssl (LibreSSL) omits BasicConstraints (CA:TRUE), keyUsage,
+    # and subjectKeyIdentifier from `req -x509` unless explicitly configured, which makes
+    # cert-manager's CA Issuer reject my-cluster-ca-secret with "signing certificate is not a CA".
+    # Even on Linux, where OpenSSL 3+/4+ adds BasicConstraints and SKI by default (though not
+    # keyUsage), omitting keyUsage (keyCertSign) makes Python 3.13+ ssl.create_default_context() -
+    # which enables VERIFY_X509_STRICT - reject certificates signed by ca.crt with
+    # "CA cert does not include key usage extension". Hence the explicit basicConstraints,
+    # keyUsage, and subjectKeyIdentifier -addext flags below.
+    sh(
+        "openssl req -x509 -new -nodes -keyout ca.key -sha256 -days 3650 -out ca.crt"
+        + " -subj '/CN=My Cluster CA'"
+        + " -addext 'basicConstraints = critical, CA:TRUE'"
+        + " -addext 'keyUsage = critical, keyCertSign, cRLSign'"
+        + " -addext 'subjectKeyIdentifier = hash'"
+        + " -addext 'subjectAltName = DNS:*.apps.127.0.0.1.sslip.io'"
+    )
     sh("kubectl create secret tls my-cluster-ca-secret --cert=ca.crt --key=ca.key --namespace=cert-manager --dry-run=client -o yaml | kubectl apply -f -")
 
     # combined-ca-bundle.crt is what actually gets trusted by workloads (via SSL_CERT_FILE, see
