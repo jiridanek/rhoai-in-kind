@@ -328,9 +328,10 @@ def _deploy(workbench_branch: str) -> None:
 
     with gha_log_group("Restart Kyverno background-controller to pick up CRDs installed after it started"):
         # kyverno-background-controller (unlike admission-controller, see kustomization.yaml's
-        # --crdWatcher=true patch) has no CRD-watcher informer at all in v1.19.0 - its RESTMapper
-        # (pkg/utils/restmapper.GetRESTMapper) is a memory-cached discovery client built once, at
-        # leader-election time, right after the pod starts (~line 82 above). Gateway API's
+        # --crdWatcher=true patch) keeps its CRD-watcher informer off in v1.20.0 (install.yaml bakes
+        # --crdWatcher=false) - its RESTMapper (pkg/utils/restmapper.GetRESTMapper) is built once,
+        # at leader-election time, right after the pod starts, and without the watcher its
+        # discovery cache only refreshes on the 15m --resyncPeriod poll. Gateway API's
         # HTTPRoute/TLSRoute CRDs aren't installed until "Install Istio" (~line 120), well after
         # that first discovery snapshot. Confirmed live in CI (PR #96 follow-up): every
         # generate-httproute-for-pipeline/generate-tlsroute-for-notebook run then fails with

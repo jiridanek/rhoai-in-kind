@@ -608,6 +608,92 @@ def test_kyverno_volume_mounts_and_request_removal(
     assert "cpu" not in container["resources"].get("limits", {})
     assert container["resources"]["requests"]["memory"] == "0"
 
+
+@pytest.mark.static
+def test_kyverno_volume_mounts_reapplication_is_idempotent(
+    kyverno_bin: str, kyverno_output_flag: str, repo_root: Path, tmp_path: Path
+) -> None:
+    """S3 offline: CA-injection and request-removal mutations must survive re-application (PR #138).
+
+    Kyverno 1.19 applied a MutatingPolicy's JSONPatch exactly once per pod-create; 1.20 applies it
+    twice (PR #138 diagnosis - enforcement leaves no kyverno-admission-controller log lines, and
+    the duplicated volume below is what got every pod in CA-injected namespaces rejected), so
+    every op must be replace-or-add. Re-applying the policy to its own output must not duplicate
+    the service-ca-kube-api-access volume, the service-account volumeMount (issue #88), or the
+    SSL_CERT_FILE env entry, and the BestEffort request rewrites must stay stable.
+    """
+    policy = _extract_policy_docs(
+        repo_root,
+        "policy.yaml",
+        tmp_path,
+        names={"openshift-like-volume-mounts", "remove-cpu-memory-requests"},
+    )
+    sa_mount_path = "/var/run/secrets/kubernetes.io/serviceaccount"
+    pod = {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {"name": "probe-pod", "namespace": "test-ns"},
+        "spec": {
+            "containers": [
+                {
+                    "name": "main",
+                    "image": "registry.example.com/img:1",
+                    "volumeMounts": [
+                        {"name": "kube-api-access-abcde", "readOnly": True, "mountPath": sa_mount_path}
+                    ],
+                    "resources": {"requests": {"cpu": "500m", "memory": "1Gi"}},
+                }
+            ]
+        },
+    }
+    values = {
+        "apiVersion": "cli.kyverno.io/v1alpha1",
+        "kind": "Values",
+        "metadata": {"name": "values"},
+        "namespaceSelector": [
+            {"name": "test-ns", "labels": {"rhoai-in-kind.io/inject-openshift-ca": "true"}}
+        ],
+    }
+    out_dir = tmp_path / "out"
+    result = _kyverno_apply(
+        kyverno_bin,
+        kyverno_output_flag,
+        policy,
+        _write(tmp_path, "pod.yaml", pod),
+        out_dir,
+        values_file=_write(tmp_path, "values.yaml", values),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    mutated = next(doc for doc in _output_docs(out_dir) if doc.get("kind") == "Pod")
+    ca_volumes = [v for v in mutated["spec"]["volumes"] if v.get("name") == "service-ca-kube-api-access"]
+    assert len(ca_volumes) == 1, f"first application already duplicated the volume: {mutated['spec']['volumes']}"
+
+    # Re-apply to the already-mutated pod: what Kyverno 1.20 effectively does per pod-create.
+    out_dir_2 = tmp_path / "out-2"
+    result_2 = _kyverno_apply(
+        kyverno_bin,
+        kyverno_output_flag,
+        policy,
+        _write(tmp_path, "pod-mutated.yaml", mutated),
+        out_dir_2,
+        values_file=tmp_path / "values.yaml",
+    )
+    assert result_2.returncode == 0, result_2.stdout + result_2.stderr
+    remutated = next(doc for doc in _output_docs(out_dir_2) if doc.get("kind") == "Pod")
+
+    container = remutated["spec"]["containers"][0]
+    ca_volumes = [v for v in remutated["spec"]["volumes"] if v.get("name") == "service-ca-kube-api-access"]
+    assert len(ca_volumes) == 1, f"service-ca volume duplicated on re-application (PR #138): {remutated['spec']['volumes']}"
+    sa_mounts = [m for m in container["volumeMounts"] if m["mountPath"] == sa_mount_path]
+    assert len(sa_mounts) == 1, f"service-account mount duplicated (issue #88): {container['volumeMounts']}"
+    ssl_envs = [e for e in container.get("env", []) if e["name"] == "SSL_CERT_FILE"]
+    assert len(ssl_envs) == 1, f"SSL_CERT_FILE env duplicated: {container.get('env', [])}"
+    assert ssl_envs[0]["value"] == sa_mount_path + "/combined-ca-bundle.crt"
+    assert "cpu" not in container["resources"].get("requests", {})
+    assert "cpu" not in container["resources"].get("limits", {})
+    assert container["resources"]["requests"]["memory"] == "0"
+
+
 @pytest.mark.static
 def test_kyverno_forces_dspa_pipelinestore_database(
     kyverno_bin: str, kyverno_output_flag: str, repo_root: Path, tmp_path: Path

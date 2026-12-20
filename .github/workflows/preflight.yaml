@@ -41,10 +41,10 @@ jobs:
       - name: Download Kyverno CLI
         run: |
           set -Eeuxo pipefail
-          curl -fsSLO https://github.com/kyverno/kyverno/releases/download/v1.19.0/kyverno-cli_v1.19.0_linux_x86_64.tar.gz
-          tar -xzf kyverno-cli_v1.19.0_linux_x86_64.tar.gz kyverno
+          curl -fsSLO https://github.com/kyverno/kyverno/releases/download/v1.20.0/kyverno-cli_v1.20.0_linux_x86_64.tar.gz
+          tar -xzf kyverno-cli_v1.20.0_linux_x86_64.tar.gz kyverno
           sudo install -m 0755 kyverno /usr/local/bin/kyverno
-          rm -f kyverno kyverno-cli_v1.19.0_linux_x86_64.tar.gz
+          rm -f kyverno kyverno-cli_v1.20.0_linux_x86_64.tar.gz
           kyverno version
 
       - name: Run static preflight tests
