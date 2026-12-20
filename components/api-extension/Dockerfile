@@ -19,6 +19,7 @@
 FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26 AS builder
 ARG TARGETOS
 ARG TARGETARCH
+WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . ./
