@@ -6,8 +6,8 @@ inputs:
   node-image:
     description: 'Full kindest/node image reference (tag + digest)'
     required: false
-    # Pinned to v1.34.11 rather than kind v0.32.0's own newer default node image
-    # (v1.36.1) - kind release notes recommend pinning by digest, not just tag, until node
+    # Pinned to v1.34.11 rather than kind v0.33.0's own newer default node image
+    # (v1.37.0) - kind release notes recommend pinning by digest, not just tag, until node
     # images get a different tagging scheme, which this still does.
     # Was pinned to v1.31.6 since April 2025 over a "dashboard tests fail on k8s 1.32"
     # comment that turned out to be unrelated to the Kubernetes version at all (see
@@ -28,7 +28,7 @@ runs:
     - name: Kubernetes KinD Cluster
       uses: helm/kind-action@v1
       with:
-        version: v0.32.0
+        version: v0.33.0
         node_image: ${{ inputs.node-image }}
         cluster_name: kind
         config: components/00-kind-cluster.yaml
