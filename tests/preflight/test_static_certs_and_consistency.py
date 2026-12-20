@@ -486,3 +486,38 @@ def test_argocd_repo_secrets_cover_all_applications(repo_root: Path) -> None:
             f"repository Secret for {repo_url} must set depth: \"1\" for shallow clones"
             + " (commit eb84723 - full odh-dashboard clones timed out in CI)",
         )
+
+
+@pytest.mark.static
+def test_argocd_applications_scope_refreshes_with_manifest_generate_paths(repo_root: Path) -> None:
+    """S4: the shallow-clone Applications must scope refreshes with manifest-generate-paths.
+
+    Downstream consumers: kf-pipelines and odh-dashboard pin exact rhoai-2.25 tags cloned
+    with depth: 1 (components/01-argocd/repo-secrets.yaml, commit eb84723). ArgoCD 3.6.7
+    honors the argocd.argoproj.io/manifest-generate-paths annotation on those shallow
+    clones (https://github.com/argoproj/argo-cd/pull/30565), so the paths must cover every
+    directory the kustomize overlays read; a set that misses part of the closure would skip
+    re-rendering on changes the build actually consumes (issue #141).
+    """
+    for relative, name, expected_paths in (
+        # config/overlays/rhoai renders config/base + config/argo, which reference
+        # config/crd, config/rbac, config/manager, config/prometheus and config/configmaps.
+        ("components/03-kf-pipelines.yaml", "kf-pipelines", "/config"),
+        # manifests/rhoai/onprem renders manifests/rhoai/shared, manifests/common,
+        # manifests/modular-architecture and manifests/core-bases.
+        ("components/04-odh-dashboard.yaml", "odh-dashboard", "/manifests"),
+    ):
+        application = _argocd_application(repo_root, relative, name)
+        annotations = application["metadata"].get("annotations") or {}
+        generate_paths = annotations.get("argocd.argoproj.io/manifest-generate-paths")
+        assert generate_paths == expected_paths, (
+            f"{name} must set argocd.argoproj.io/manifest-generate-paths to '{expected_paths}',"
+            + " the kustomize closure of its source path (honored on depth: 1 shallow clones"
+            + " since ArgoCD 3.6.7, issue #141)"
+        )
+        source_path = application["spec"]["source"]["path"]
+        assert source_path.startswith(expected_paths.removeprefix("/") + "/"), (
+            f"{name} source path '{source_path}' lies outside the '{expected_paths}'"
+            + " manifest-generate-paths tree: paths that miss the source make ArgoCD skip"
+            + " re-renders the kustomize build depends on (issue #141)"
+        )
