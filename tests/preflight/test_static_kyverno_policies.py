@@ -759,3 +759,79 @@ def test_kyverno_forces_dspa_pipelinestore_database(
         if doc.get("kind") == "DataSciencePipelinesApplication"
     )
     assert mutated["spec"]["apiServer"]["pipelineStore"] == "database"
+
+
+@pytest.mark.static
+def test_kyverno_restores_pre_1_35_container_event_messages(
+    kyverno_bin: str, kyverno_output_flag: str, repo_root: Path, tmp_path: Path
+) -> None:
+    """S3 offline: restore-pre-1-35-container-event-messages rewrites bare v1.35+ events.
+
+    Downstream consumers: odh-dashboard/Cypress testWorkbenchControlSuite.cy.ts and
+    testWorkbenchStatus.cy.ts drive the Workbench status Progress tab, whose steps the
+    RHOAI 2.25 dashboard derives by substring-matching event.message for 'oauth-proxy'
+    (getNotebookEventStatus), and whose Events-log assertions expect 'Created container'/
+    'Started container'. Kubernetes 1.35 kubelet emits the bare "Container created"/
+    "Container started" with the container name only in involvedObject.fieldPath, so
+    without this mutation the oauth-proxy progress steps stay Pending forever and the
+    Events-log assertions cannot match (issue #98; the node image is k8s >= 1.35 since
+    issue #140). Events that are not exactly a bare v1.35 container message must pass
+    through verbatim - including the old format, which keeps the mutation idempotent.
+    """
+    policy = _extract_policy_docs(repo_root, "container-event-policy.yaml", tmp_path)
+
+    def event(name: str, reason: str, message: str, field_path: str | None) -> dict:
+        involved = {"kind": "Pod", "name": "probe-pod", "namespace": "test-ns"}
+        if field_path is not None:
+            involved["fieldPath"] = field_path
+        return {
+            "apiVersion": "v1",
+            "kind": "Event",
+            "metadata": {"name": name, "namespace": "test-ns"},
+            "involvedObject": involved,
+            "reason": reason,
+            "message": message,
+            "type": "Normal",
+        }
+
+    events = [
+        event("probe-created", "Created", "Container created", "spec.containers{oauth-proxy}"),
+        event("probe-started", "Started", "Container started", "spec.containers{jupyter-nb-user}"),
+        event("probe-init", "Started", "Container started", "spec.initContainers{istio-init}"),
+        event(
+            "probe-pod-level",
+            "Scheduled",
+            "Successfully assigned test-ns/probe-pod to kind-control-plane",
+            None,
+        ),
+        event(
+            "probe-old-format",
+            "Created",
+            "Created container: oauth-proxy",
+            "spec.containers{oauth-proxy}",
+        ),
+        event("probe-no-field-path", "Created", "Container created", None),
+    ]
+    resources = tmp_path / "events.yaml"
+    resources.write_text(yaml.safe_dump_all(events))
+    out_dir = tmp_path / "out"
+    result = _kyverno_apply(kyverno_bin, kyverno_output_flag, policy, resources, out_dir)
+    assert result.returncode == 0, result.stdout + result.stderr
+    by_name = {
+        doc["metadata"]["name"]: doc for doc in _output_docs(out_dir) if doc.get("kind") == "Event"
+    }
+    assert set(by_name) == {event_["metadata"]["name"] for event_ in events}, (
+        "kyverno apply must emit one output event per input event: " + str(sorted(by_name))
+    )
+    # Bare v1.35 messages are rewritten to the exact pre-1.35 kubelet format, with the
+    # container name taken from involvedObject.fieldPath.
+    assert by_name["probe-created"]["message"] == "Created container: oauth-proxy"
+    assert by_name["probe-started"]["message"] == "Started container jupyter-nb-user"
+    assert by_name["probe-init"]["message"] == "Started container istio-init"
+    # Everything else passes through verbatim.
+    assert (
+        by_name["probe-pod-level"]["message"]
+        == "Successfully assigned test-ns/probe-pod to kind-control-plane"
+    )
+    assert by_name["probe-old-format"]["message"] == "Created container: oauth-proxy"
+    assert by_name["probe-no-field-path"]["message"] == "Container created"

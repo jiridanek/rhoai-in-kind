@@ -242,16 +242,21 @@ def test_istio_version_matches_across_deploy_and_workflows(repo_root: Path) -> N
 
 
 @pytest.mark.static
-def test_kind_node_image_consistent_and_pre_k8s_1_35(repo_root: Path) -> None:
-    """S4: one kindest/node digest everywhere, pinned below Kubernetes 1.35.
+def test_kind_node_image_consistent_and_k8s_1_35_event_policy(repo_root: Path) -> None:
+    """S4: one kindest/node digest everywhere, paired with the 1.35 event-format policy.
 
     Downstream consumers: odh-dashboard/Cypress waits for the kubelet event message
     "Created container: oauth-proxy" in testWorkbenchControlSuite.cy.ts and
-    testWorkbenchStatus.cy.ts; Kubernetes 1.35 renamed it to "Container created", breaking
-    those waits (issue #98). The pre-pull steps in the rhoai-in-kind workflows (now the
-    pre-pull-kind-image composite action) must `docker pull` the exact image the
-    kind-cluster composite action passes to helm/kind-action as node_image, otherwise the
-    pre-pull is silently a no-op.
+    testWorkbenchStatus.cy.ts; Kubernetes 1.35 renamed it to the bare "Container created"
+    and moved the container name into involvedObject.fieldPath, breaking those waits
+    (issue #98). The pin may only track k8s >= 1.35 because
+    components/02-kyverno/container-event-policy.yaml mutates those events back to the
+    pre-1.35 message shape at admission time - a node image on Kubernetes >= 1.35 without
+    that policy re-breaks the workbench Progress tab (and the policy would be dead code
+    below 1.35, where kubelet never emits the bare messages). The pre-pull steps in the
+    rhoai-in-kind workflows (now the pre-pull-kind-image composite action) must
+    `docker pull` the exact image the kind-cluster composite action passes to
+    helm/kind-action as node_image, otherwise the pre-pull is silently a no-op.
     """
     node_refs = sorted(
         {
@@ -272,11 +277,33 @@ def test_kind_node_image_consistent_and_pre_k8s_1_35(repo_root: Path) -> None:
         + "; the pre-pull and the helm/kind-action node_image input must be the same digest",
     )
     versions = {re.search(r"v(\d+)\.(\d+)", ref).groups() for ref in node_refs}
-    assert all((int(major), int(minor)) < (1, 35) for major, minor in versions), (
-        f"kindest/node {node_refs} is Kubernetes >= 1.35; kubelet changed the"
-        + ' "Created container:" event to "Container created" in 1.35 and breaks odh-dashboard'
-        + " Cypress workbench waits (issue #98)"
-    )
+    policy_text = _read(repo_root, "components/02-kyverno/container-event-policy.yaml")
+    policy_docs = [doc for doc in _yaml_docs(policy_text) if doc.get("kind") == "MutatingPolicy"]
+    if any((int(major), int(minor)) >= (1, 35) for major, minor in versions):
+        assert policy_docs, (
+            f"kindest/node {node_refs} is Kubernetes >= 1.35; kubelet changed the"
+            + ' "Created container:" event to the bare "Container created" in 1.35 and'
+            + " breaks odh-dashboard Cypress workbench waits (issue #98) unless"
+            + " components/02-kyverno/container-event-policy.yaml mutates the messages back"
+            + " to the pre-1.35 format"
+        )
+        for doc in policy_docs:
+            rules = doc["spec"]["matchConstraints"]["resourceRules"]
+            assert any(
+                rule.get("resources") == ["events"]
+                and "CREATE" in rule.get("operations", [])
+                and rule.get("apiGroups") == [""]
+                for rule in rules
+            ), (
+                doc["metadata"]["name"] + " must match CREATE of core/v1 events:"
+                + " kubelet POSTs container-lifecycle events through the legacy core/v1"
+                + " Events API (cmd/kubelet/app/server.go makeEventRecorder), which is the"
+                + " only place the bare v1.35 messages can be rewritten"
+            )
+        assert "'Container created'" in policy_text and "'Container started'" in policy_text, (
+            "container-event-policy.yaml must handle both bare v1.35 kubelet messages"
+            + " ('Container created' and 'Container started')"
+        )
 
 
 @pytest.mark.static

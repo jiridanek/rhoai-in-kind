@@ -375,9 +375,10 @@ def test_live_zero_pull_notebook_oauth_route_and_kubelet_events(kube: KubeClient
     "Created container" event that odh-dashboard's Cypress testWorkbenchStatus.cy.ts:113
     and testWorkbenchControlSuite.cy.ts parse in the workbench Events log. History:
     issue #95's UPDATE-teardown regression (fixed by listing UPDATE in the policies and
-    restarting the background controller, #96) and issue #98's exact event-message
-    format - the kind node is pinned to v1.34.11 precisely because v1.35 kubelet drops
-    container names from these events.
+    restarting the background controller, #96) and issue #98's exact event-message format
+    - v1.35 kubelet drops container names from these events, so on the k8s >= 1.35 node
+    image (#140) this assertion doubles as the end-to-end check that
+    components/02-kyverno/container-event-policy.yaml restores the pre-1.35 message.
     """
     namespace = probe_project
     expected_host = "preflight-nb-" + namespace + ".127.0.0.1.sslip.io"
