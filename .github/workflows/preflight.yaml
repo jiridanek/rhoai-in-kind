@@ -55,10 +55,12 @@ jobs:
         env:
           UV_PYTHON: "${{ steps.setup-uv.outputs.python-version }}"
           REDHAT_REGISTRY_PULL_SECRET: ${{ secrets.REDHAT_REGISTRY_PULL_SECRET }}
+          CI_REQUIRE_REDHAT_PULL_SECRET: "${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '1' || '0' }}"
 
   cluster:
     runs-on: ubuntu-latest
     needs: [static]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read
 

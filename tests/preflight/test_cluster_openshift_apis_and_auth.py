@@ -172,9 +172,9 @@ def test_projectrequests_and_projects_lifecycle_with_impersonation(kube: KubeCli
         impersonate_user="ldap-user2",
         impersonate_groups=("system:authenticated", "system:authenticated:oauth"),
     )
-    assert created["kind"] == "Project"
-    token = kube.create_sa_token("oauth-server", "ldap-user2")
     try:
+        assert created["kind"] == "Project"
+        token = kube.create_sa_token("oauth-server", "ldap-user2")
         project = kube.get_json("/apis/project.openshift.io/v1/projects/" + project_name)
         assert project["kind"] == "Project"
         listing = kube.get_json("/apis/project.openshift.io/v1/projects")
