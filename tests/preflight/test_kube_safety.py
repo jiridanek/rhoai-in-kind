@@ -46,13 +46,14 @@ def _write_kubeconfig(
         "token": TOKEN,
     }
     user.update(user_extra or {})
+    cluster: dict[str, Any] = {"server": server, "certificate-authority-data": _b64(CA_PEM)}
     config: dict[str, Any] = {
         "apiVersion": "v1",
         "kind": "Config",
         "clusters": [
             {
                 "name": context_name + "-cluster",
-                "cluster": {"server": server, "certificate-authority-data": _b64(CA_PEM)},
+                "cluster": cluster,
             }
         ],
         "users": [{"name": context_name + "-user", "user": user}],
@@ -178,33 +179,32 @@ def test_accepts_other_loopback_hostnames(tmp_path: Path, server: str) -> None:
 
 
 @pytest.mark.static
-def test_reads_file_path_based_kubeconfig_fields(tmp_path: Path) -> None:
+def test_reads_file_path_based_kubeconfig_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # certificate-authority / client-certificate / client-key / tokenFile given as file
-    # paths instead of base64 *-data fields must resolve to the same bytes.
-    ca_file = tmp_path / "ca.crt"
-    cert_file = tmp_path / "client.crt"
-    key_file = tmp_path / "client.key"
-    token_file = tmp_path / "token"
-    ca_file.write_bytes(CA_PEM)
-    cert_file.write_bytes(CERT_PEM)
-    key_file.write_bytes(KEY_PEM)
-    token_file.write_text(TOKEN + "\n")
+    # paths instead of base64 *-data fields must resolve to the same bytes; like kubectl,
+    # relative paths resolve against the kubeconfig's own directory, never the process cwd.
+    cfg_dir = tmp_path / "nested"
+    cfg_dir.mkdir()
+    (cfg_dir / "ca.crt").write_bytes(CA_PEM)
+    (cfg_dir / "client.crt").write_bytes(CERT_PEM)
+    (cfg_dir / "client.key").write_bytes(KEY_PEM)
+    (cfg_dir / "token").write_text(TOKEN + "\n")
     config = {
         "apiVersion": "v1",
         "kind": "Config",
         "clusters": [
             {
                 "name": "kind-kind-cluster",
-                "cluster": {"server": "https://127.0.0.1:6443", "certificate-authority": str(ca_file)},
+                "cluster": {"server": "https://127.0.0.1:6443", "certificate-authority": "ca.crt"},
             }
         ],
         "users": [
             {
                 "name": "kind-kind-user",
                 "user": {
-                    "client-certificate": str(cert_file),
-                    "client-key": str(key_file),
-                    "tokenFile": str(token_file),
+                    "client-certificate": str(cfg_dir / "client.crt"),
+                    "client-key": str(cfg_dir / "client.key"),
+                    "tokenFile": "token",
                 },
             }
         ],
@@ -213,8 +213,11 @@ def test_reads_file_path_based_kubeconfig_fields(tmp_path: Path) -> None:
         ],
         "current-context": "definitely-not-the-requested-context",
     }
-    kubeconfig = tmp_path / "kubeconfig"
+    kubeconfig = cfg_dir / "kubeconfig"
     kubeconfig.write_text(yaml.safe_dump(config))
+    # The cwd is deliberately NOT the kubeconfig's directory: a cwd-based resolution would
+    # look for tmp_path/ca.crt, which does not exist, and fail.
+    monkeypatch.chdir(tmp_path)
     resolved = resolve_kubeconfig(kubeconfig_path=str(kubeconfig), context_name="kind-kind")
     assert resolved.ca_pem == CA_PEM
     assert resolved.client_cert_pem == CERT_PEM

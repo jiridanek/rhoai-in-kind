@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ast
 import re
+import shlex
 import socket
 import ssl
 import subprocess
@@ -179,16 +180,17 @@ def test_ca_issuer_command_creates_strictly_valid_ca_certificate(repo_root: Path
 
     ca_key = tmp_path / "ca.key"
     ca_crt = tmp_path / "ca.crt"
-    command = re.sub(r"-keyout\s+\S+", "-keyout " + str(ca_key), command)
-    command = re.sub(r"(?<=\s)-out\s+\S+", "-out " + str(ca_crt), command)
-    subprocess.run(command, shell=True, check=True, cwd=tmp_path)
+    args = shlex.split(command)
+    args[args.index("-keyout") + 1] = str(ca_key)
+    args[args.index("-out") + 1] = str(ca_crt)
+    subprocess.run(args, check=True, cwd=tmp_path)
 
     ca_certificate = x509.load_pem_x509_certificate(ca_crt.read_bytes())
     basic_constraints = ca_certificate.extensions.get_extension_for_class(x509.BasicConstraints)
     assert basic_constraints.value.ca is True, (
-        "the CA issued by certs.py ca_issuer() must have BasicConstraints CA:TRUE;",
-        + " Go 1.24+ crypto/x509 and Python 3.13+ ssl VERIFY_X509_STRICT reject CAs without it",
-        + " (issues #94, #89)",
+        "the CA issued by certs.py ca_issuer() must have BasicConstraints CA:TRUE;"
+        + " Go 1.24+ crypto/x509 and Python 3.13+ ssl VERIFY_X509_STRICT reject CAs without it"
+        + " (issues #94, #89)"
     )
 
     ca_private_key = serialization.load_pem_private_key(ca_key.read_bytes(), password=None)
@@ -246,15 +248,20 @@ def test_kind_node_image_consistent_and_pre_k8s_1_35(repo_root: Path) -> None:
         }
     )
     assert node_refs, "workflows must pin kindest/node with a digest"
+    for ref in node_refs:
+        assert re.search(r"@sha256:[0-9a-f]{64}$", ref), (
+            f"kindest/node reference {ref} must pin a sha256 digest;"
+            + " a floating tag lets the workflow pre-pull and the kind node_image input drift apart"
+        )
     assert len(node_refs) == 1, (
         f"kindest/node references drifted across workflows: {node_refs}"
         + "; the pre-pull and the helm/kind-action node_image input must be the same digest",
     )
     versions = {re.search(r"v(\d+)\.(\d+)", ref).groups() for ref in node_refs}
     assert all((int(major), int(minor)) < (1, 35) for major, minor in versions), (
-        f"kindest/node {node_refs} is Kubernetes >= 1.35; kubelet changed the",
-        + ' "Created container:" event to "Container created" in 1.35 and breaks odh-dashboard',
-        + " Cypress workbench waits (issue #98)",
+        f"kindest/node {node_refs} is Kubernetes >= 1.35; kubelet changed the"
+        + ' "Created container:" event to "Container created" in 1.35 and breaks odh-dashboard'
+        + " Cypress workbench waits (issue #98)"
     )
 
 
@@ -284,6 +291,10 @@ def test_kind_port_mappings_match_istio_gateway_service(repo_root: Path) -> None
     )
     node_ports = {port["port"]: port["nodePort"] for port in gateway_service["spec"]["ports"]}
     assert {15021, 80, 443}.issubset(node_ports), "gateway-istio must expose ports 15021/80/443"
+    assert {80, 443}.issubset({mapping["hostPort"] for mapping in mappings}), (
+        "kind extraPortMappings must forward host ports 80 and 443;"
+        + " the runner host reaches the *.127.0.0.1.sslip.io gateway routes through them"
+    )
     for mapping in mappings:
         host_port = mapping["hostPort"]
         if host_port in node_ports:

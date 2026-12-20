@@ -51,6 +51,7 @@ class KubeConfigResolved:
     client_cert_pem: bytes | None
     client_key_pem: bytes | None
     bearer_token: str | None
+    insecure_skip_tls_verify: bool = False
 
 
 def _kubeconfig_candidate_paths(kubeconfig_path: str | None) -> list[str]:
@@ -64,6 +65,16 @@ def _kubeconfig_candidate_paths(kubeconfig_path: str | None) -> list[str]:
     return [str(Path.home() / ".kube" / "config")]
 
 
+def _absolutize_paths(section: Mapping[str, Any], base_dir: Path, keys: tuple[str, ...]) -> dict[str, Any]:
+    """Rewrite relative kubeconfig file-path fields to absolute against `base_dir`."""
+    absolutized = dict(section)
+    for key in keys:
+        value = section.get(key)
+        if value and not Path(value).expanduser().is_absolute():
+            absolutized[key] = str(base_dir / value)
+    return absolutized
+
+
 def _merge_kubeconfig_files(kubeconfig_path: str | None) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Merge kubeconfig files like kubectl: per-section dicts keyed by name, first entry wins."""
     contexts: dict[str, Any] = {}
@@ -75,6 +86,7 @@ def _merge_kubeconfig_files(kubeconfig_path: str | None) -> tuple[dict[str, Any]
         if not path.is_file():
             continue
         found_any = True
+        base_dir = path.resolve().parent
         config = yaml.safe_load(path.read_text()) or {}
         for entry in config.get("contexts") or []:
             name = entry.get("name")
@@ -83,11 +95,13 @@ def _merge_kubeconfig_files(kubeconfig_path: str | None) -> tuple[dict[str, Any]
         for entry in config.get("clusters") or []:
             name = entry.get("name")
             if name and name not in clusters:
-                clusters[name] = entry.get("cluster") or {}
+                clusters[name] = _absolutize_paths(entry.get("cluster") or {}, base_dir, ("certificate-authority",))
         for entry in config.get("users") or []:
             name = entry.get("name")
             if name and name not in users:
-                users[name] = entry.get("user") or {}
+                users[name] = _absolutize_paths(
+                    entry.get("user") or {}, base_dir, ("client-certificate", "client-key", "tokenFile")
+                )
     if not found_any:
         searched = ", ".join(_kubeconfig_candidate_paths(kubeconfig_path))
         raise FileNotFoundError("No kubeconfig file found; searched: " + searched)
@@ -140,16 +154,15 @@ def resolve_kubeconfig(
         raise ContextSafetyError("Kubeconfig cluster " + repr(cluster_name) + " has no server URL")
 
     if not allow_non_kind:
-        hostname = urlparse(server_url).hostname
-        if not context_name.startswith("kind-") or hostname not in LOOPBACK_HOSTNAMES:
+        if not context_name.startswith("kind-") or urlparse(server_url).hostname not in LOOPBACK_HOSTNAMES:
             raise ContextSafetyError(
                 "Kubeconfig context "
                 + repr(context_name)
                 + " resolves to "
                 + server_url
-                + " which is not a local Kind cluster (context name must start with 'kind-' and "
-                + "the server hostname must be loopback). Refusing to run preflight checks "
-                + "against it. See " + ISSUE_62_URL
+                + " which is not a safe local Kind cluster (context name must start with 'kind-' and the "
+                + "server URL must point at a loopback hostname). Refusing to run preflight checks against "
+                + "it. See " + ISSUE_62_URL
             )
 
     ca_pem = _read_data_or_file(cluster, "certificate-authority-data", "certificate-authority")
@@ -174,6 +187,7 @@ def resolve_kubeconfig(
         client_cert_pem=client_cert_pem,
         client_key_pem=client_key_pem,
         bearer_token=bearer_token,
+        insecure_skip_tls_verify=bool(cluster.get("insecure-skip-tls-verify")),
     )
 
 
@@ -202,17 +216,24 @@ def _load_cert_chain_from_pems(ssl_ctx: ssl.SSLContext, client_cert_pem: bytes, 
 
 
 def _build_ssl_context(
-    ca_pem: bytes | None, client_cert_pem: bytes | None, client_key_pem: bytes | None
+    ca_pem: bytes | None,
+    client_cert_pem: bytes | None,
+    client_key_pem: bytes | None,
+    *,
+    insecure_skip_tls_verify: bool = False,
 ) -> ssl.SSLContext:
-    """Build a TLS client context verifying the cluster CA, optionally with a client certificate."""
-    ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    """Build a TLS client context: custom CA if given, else system trust, else the insecure opt-out."""
     if ca_pem:
+        ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ssl_ctx.load_verify_locations(cadata=ca_pem.decode("ascii"))
-    else:
-        # No CA material in the kubeconfig: verify nothing rather than fail every request.
-        # Only reachable with allow_non_kind=True contexts that omit certificate-authority.
+    elif insecure_skip_tls_verify:
+        # WHY: `oc login --insecure-skip-tls-verify` dev clusters, reachable here only through
+        # --allow-non-kind-context, opt out in the kubeconfig itself; honor that explicit choice.
+        ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ssl_ctx.check_hostname = False
         ssl_ctx.verify_mode = ssl.CERT_NONE
+    else:
+        ssl_ctx = ssl.create_default_context()
     if client_cert_pem is not None and client_key_pem is not None:
         _load_cert_chain_from_pems(ssl_ctx, client_cert_pem, client_key_pem)
     return ssl_ctx
@@ -251,13 +272,20 @@ class KubeClient:
             admin_headers["Authorization"] = "Bearer " + resolved.bearer_token
         self.admin_http = httpx2.Client(
             base_url=resolved.server_url,
-            verify=_build_ssl_context(resolved.ca_pem, resolved.client_cert_pem, resolved.client_key_pem),
+            verify=_build_ssl_context(
+                resolved.ca_pem,
+                resolved.client_cert_pem,
+                resolved.client_key_pem,
+                insecure_skip_tls_verify=resolved.insecure_skip_tls_verify,
+            ),
             headers=admin_headers,
             timeout=request_timeout,
         )
         self.bearer_http = httpx2.Client(
             base_url=resolved.server_url,
-            verify=_build_ssl_context(resolved.ca_pem, None, None),
+            verify=_build_ssl_context(
+                resolved.ca_pem, None, None, insecure_skip_tls_verify=resolved.insecure_skip_tls_verify
+            ),
             timeout=request_timeout,
         )
 
