@@ -5,7 +5,7 @@
 # pattern in this project's CI triage, e.g. the imagestream-status and dspa-pipelinestore policies).
 # generateSuccessEvents is the master switch (off by default); successEventActions narrows it to just
 # the two action kinds this project's policies produce - see
-# https://github.com/kyverno/kyverno/blob/v1.19.0/pkg/event/action.go for the full action list.
+# https://github.com/kyverno/kyverno/blob/v1.20.0/pkg/event/action.go for the full action list.
 apiVersion: v1
 kind: ConfigMap
 metadata:
