@@ -24,7 +24,7 @@ podman machine start
 ```
 
 ```bash
-kind version   # v0.32.0 verified working
+kind version   # v0.33.0 verified working
 kubectl version --client
 python3 --version   # needs 3.13, per pyproject.toml requires-python
 node --version   # v26.7.0 verified working even though CI pins Node 20 -
