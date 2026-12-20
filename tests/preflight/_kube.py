@@ -86,7 +86,7 @@ def _merge_kubeconfig_files(kubeconfig_path: str | None) -> tuple[dict[str, Any]
         if not path.is_file():
             continue
         found_any = True
-        base_dir = path.resolve().parent
+        base_dir = path.absolute().parent
         config = yaml.safe_load(path.read_text()) or {}
         for entry in config.get("contexts") or []:
             name = entry.get("name")
