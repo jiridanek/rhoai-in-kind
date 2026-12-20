@@ -251,12 +251,14 @@ def collect_kubernetes_resources(output_dir="ci-debug-bundle"):
                 if api_group == "core":
                     resource_type_dir = os.path.join(namespace_output_dir, "core")
                 else:
-                    # Structure: namespaces/<namespace>/<api_group>/<kind>s.yaml
+                    # Structure: namespaces/<namespace>/<api_group>/<kind>.yaml
                     resource_type_dir = os.path.join(namespace_output_dir, sanitize_filename(api_group))
 
                 os.makedirs(resource_type_dir, exist_ok=True)
 
-                file_path = os.path.join(resource_type_dir, f"{sanitize_filename(kind.lower())}s.yaml")
+                # `kind` holds the NAME column of `kubectl api-resources`, already plural (pods,
+                # deployments) - do not append another "s" (issue #144: podss.yaml).
+                file_path = os.path.join(resource_type_dir, f"{sanitize_filename(kind.lower())}.yaml")
                 with open(file_path, "w") as f:
                     f.write(output)
                 # print(f"      Saved {kind} '{name}' in {namespace}") # Optional: print each saved resource
