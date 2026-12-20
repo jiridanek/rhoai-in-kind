@@ -1,0 +1,25 @@
+name: Pre-pull the kind image
+description: >-
+  Pre-pulls the kindest/node image with a retry loop, so kind cluster creation
+  does not fail on a slow first pull. CAUTION: the image must match the
+  node-image input of the kind-cluster action - a drifted pre-pull is silently
+  a no-op (see the istio pre-pull's own history of this exact bug).
+
+inputs:
+  image:
+    description: 'Full kindest/node image reference (tag + digest)'
+    required: false
+    # ERROR: failed to create cluster: failed to pull image "docker.io/kindest/node:v1.31.6":
+    #  command "docker pull docker.io/kindest/node:v1.31.6" failed with error: exit status 1
+    # CAUTION: must match node-image in .github/actions/kind-cluster/action.yaml - a drifted
+    # pre-pull is silently a no-op (see the istio pre-pull's own history of this exact bug).
+    default: "docker.io/kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d"
+
+runs:
+  using: composite
+  steps:
+    - name: Pre-pull the kind image
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: timeout 120s bash -c 'while ! docker pull "$IMAGE"; do sleep 1; done'

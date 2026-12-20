@@ -1,0 +1,34 @@
+name: Kubernetes KinD Cluster
+description: >-
+  Creates a kind cluster via helm/kind-action using components/00-kind-cluster.yaml.
+
+inputs:
+  node-image:
+    description: 'Full kindest/node image reference (tag + digest)'
+    required: false
+    # Pinned to v1.34.11 rather than kind v0.32.0's own newer default node image
+    # (v1.36.1) - kind release notes recommend pinning by digest, not just tag, until node
+    # images get a different tagging scheme, which this still does.
+    # Was pinned to v1.31.6 since April 2025 over a "dashboard tests fail on k8s 1.32"
+    # comment that turned out to be unrelated to the Kubernetes version at all (see
+    # components/deploy.py's "Check storage class" step and PR #77).
+    # v1.36.1 was tried and reverted (see issue #98): Kubernetes v1.35 kubelet dropped the
+    # container name from Created/Started event messages ("Container created" instead of
+    # "Created container: <name>"), which breaks odh-dashboard's message-based oauth-proxy
+    # detection in the Workbench status Progress tab (testWorkbenchControlSuite.cy.ts,
+    # testWorkbenchStatus.cy.ts) - confirmed via kubelet source diff and unfixed on
+    # odh-dashboard main as of this writing. v1.34.11 is the latest kind image still on the
+    # pre-v1.35 kubelet message format, and matches what OpenShift 4.21 itself ships.
+    # https://hub.docker.com/r/kindest/node/tags
+    default: "docker.io/kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d"
+
+runs:
+  using: composite
+  steps:
+    - name: Kubernetes KinD Cluster
+      uses: helm/kind-action@v1
+      with:
+        version: v0.32.0
+        node_image: ${{ inputs.node-image }}
+        cluster_name: kind
+        config: components/00-kind-cluster.yaml

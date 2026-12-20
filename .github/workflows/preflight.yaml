@@ -29,16 +29,13 @@ jobs:
       # ~/.cache/uv keyed on uv.lock.
       - name: Install uv
         id: setup-uv
-        uses: astral-sh/setup-uv@v10.0.1
-        with:
-          enable-cache: true
-          cache-dependency-glob: "uv.lock"
-          python-version: '3.14'
+        uses: ./.github/actions/setup-uv-rhoai-in-kind
 
       - name: Install Python dependencies
-        run: uv sync --locked --group dev
-        env:
-          UV_PYTHON: "${{ steps.setup-uv.outputs.python-version }}"
+        uses: ./.github/actions/install-python-deps
+        with:
+          python-version: "${{ steps.setup-uv.outputs.python-version }}"
+          install-dev: 'true'
 
       # Kyverno CLI for the offline policy-validation static checks.
       - name: Download Kyverno CLI
@@ -71,64 +68,50 @@ jobs:
       # https://github.com/astral-sh/setup-uv
       - name: Install uv
         id: setup-uv
-        uses: astral-sh/setup-uv@v10.0.1
-        with:
-          enable-cache: true
-          cache-dependency-glob: "uv.lock"
-          python-version: '3.14'
+        uses: ./.github/actions/setup-uv-rhoai-in-kind
 
       - name: Install Python dependencies
-        run: uv sync --locked --group dev
-        env:
-          UV_PYTHON: "${{ steps.setup-uv.outputs.python-version }}"
+        uses: ./.github/actions/install-python-deps
+        with:
+          python-version: "${{ steps.setup-uv.outputs.python-version }}"
+          install-dev: 'true'
+
+      # https://github.com/jiridanek/rhoai-in-kind/issues/10
+      # ERROR: very rarely, we end up with a full disk in mnt directory
+      - name: Print disk usage
+        uses: ./.github/actions/print-disk-usage
 
       # ERROR: failed to create cluster: failed to pull image "docker.io/kindest/node:v1.34.11":
       # command "docker pull ..." failed with error: exit status 1
-      # CAUTION: must match node_image below - a drifted pre-pull is silently a no-op (see the
-      # istio pre-pull's own history of this exact bug in the odh-tests workflow).
+      # CAUTION: must match node_image in the kind-cluster action - a drifted pre-pull is
+      # silently a no-op (see the istio pre-pull's own history of this exact bug in the
+      # odh-tests workflow).
       - name: Pre-pull the kind image
-        run: timeout 120s bash -c 'while ! docker pull docker.io/kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d; do sleep 1; done'
+        uses: ./.github/actions/pre-pull-kind-image
 
       - name: Write RHOAI pull secret for Kind
-        env:
-          REDHAT_REGISTRY_PULL_SECRET: ${{ secrets.REDHAT_REGISTRY_PULL_SECRET }}
-        run: |
-          if [ -z "$REDHAT_REGISTRY_PULL_SECRET" ]; then
-            echo "REDHAT_REGISTRY_PULL_SECRET is not available" >&2
-            exit 1
-          fi
-          mkdir -p secrets
-          umask 077
-          printf '%s' "$REDHAT_REGISTRY_PULL_SECRET" > secrets/rhoai-pull-secret.json
-          chmod 600 secrets/rhoai-pull-secret.json
+        uses: ./.github/actions/write-pull-secret
+        with:
+          pull-secret: ${{ secrets.REDHAT_REGISTRY_PULL_SECRET }}
 
       - name: Kubernetes KinD Cluster
         id: kind-cluster
-        uses: helm/kind-action@v1
-        with:
-          version: v0.32.0
-          # Pinned by digest - see the identical step in rhoai-in-kind-with-odh-tests-shiftleft.yaml
-          # for the full v1.34.11 rationale (v1.35+ kubelet dropped container names from
-          # Created/Started events, which breaks odh-dashboard's oauth-proxy detection).
-          node_image: "docker.io/kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d"
-          cluster_name: kind
-          config: components/00-kind-cluster.yaml
+        # Pinned by digest - see the kind-cluster action for the full v1.34.11 rationale
+        # (v1.35+ kubelet dropped container names from Created/Started events, which breaks
+        # odh-dashboard's oauth-proxy detection).
+        uses: ./.github/actions/kind-cluster
 
       # CAUTION: must match ISTIO_VERSION in components/deploy.py - it drifted to 1.25.1 in the
       # odh-tests workflow while deploy.py had already moved to 1.26.2, silently making this
       # pre-pull a no-op for the version istiod actually needs.
       - name: Pre-pull istio inside kind cluster
-        run: |
-          set -Eeuxo pipefail
-          timeout 120s bash -c 'while ! docker pull docker.io/istio/pilot:1.26.2; do sleep 1; done'
-          # Import without --all-platforms: Docker 29's containerd image store chokes on the
-          # arm64 manifest referenced by the OCI index `docker save` emits (kind#4224).
-          docker save docker.io/istio/pilot:1.26.2 | docker exec -i kind-control-plane ctr --namespace=k8s.io images import --digests -
+        uses: ./.github/actions/pre-pull-istio
 
       - name: Deploy stuff into Kubernetes
-        run: uv run --no-sync components/deploy.py --workbench-branch=rhoai-2.25
-        env:
-          UV_PYTHON: "${{ steps.setup-uv.outputs.python-version }}"
+        uses: ./.github/actions/deploy-stuff
+        with:
+          workbench-branch: rhoai-2.25
+          python-version: "${{ steps.setup-uv.outputs.python-version }}"
 
       # Same faked openshift oauth facade the odh-tests workflow serves on :8443; the
       # --nginx-oauth-url default of tests/preflight/conftest.py points at it.
@@ -149,9 +132,9 @@ jobs:
       - name: Collect logs
         id: collect-logs
         if: "!cancelled() && steps.kind-cluster.outcome == 'success'"
-        run: uv run --no-sync components/logs.py
-        env:
-          UV_PYTHON: "${{ steps.setup-uv.outputs.python-version }}"
+        uses: ./.github/actions/collect-logs
+        with:
+          python-version: "${{ steps.setup-uv.outputs.python-version }}"
 
       - name: Archive preflight cluster logs
         uses: actions/upload-artifact@v7
