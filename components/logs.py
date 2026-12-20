@@ -110,8 +110,14 @@ def discover_api_resources() -> tuple[list[Resource], list[Resource]]:
     cluster_scoped_types = []
     namespaced_types = []
 
-    # Parse the output (assuming standard wide format: NAME SHORTNAMES APIVERSIONS NAMESPACED KIND)
-    # We need the first column (NAME) and the fourth column (NAMESPACED)
+    # Parse the output (standard wide format: NAME SHORTNAMES APIVERSION NAMESPACED KIND VERBS).
+    # SHORTNAMES is empty for many resources - e.g. ALL admissionregistration.k8s.io kinds
+    # (mutating/validatingwebhookconfigurations, mutating/validatingadmissionpolicies) and even
+    # core `secrets` - and line.split() collapses the blank cell, shifting every later column one
+    # position left. Indexing fixed positions therefore dropped every shortname-less resource,
+    # which is why the PR #138 cluster-logs artifact had no webhook/MutatingAdmissionPolicy state
+    # to diagnose Kyverno 1.20's enforcement path from. Anchor on the NAMESPACED column
+    # ('true'/'false') instead.
     for line in output.splitlines():
         if not line.strip():
             continue
@@ -122,14 +128,22 @@ def discover_api_resources() -> tuple[list[Resource], list[Resource]]:
             continue
 
         resource_name = parts[0]
-        api_version = parts[2]
-        is_namespaced_str = parts[3].lower()  # 'true' or 'false'
+        # VERBS (the last column) is a bracketed list that may itself contain spaces, so only the
+        # leading fixed columns are parsed. With a shortname the columns are
+        # NAME SHORTNAME APIVERSION NAMESPACED KIND; without one everything after NAME shifts left.
+        if parts[3].lower() in ('true', 'false'):
+            api_version, is_namespaced_str, kind = parts[2], parts[3].lower(), parts[4]
+        elif parts[2].lower() in ('true', 'false'):
+            api_version, is_namespaced_str, kind = parts[1], parts[2].lower(), parts[3]
+        else:
+            print(f"Skipping unexpected line format from api-resources: {line}", file=sys.stderr)
+            continue
 
-        # Skip known problematic or overly verbose types if necessary
-        # Example: "events.events.k8s.io" might be redundant if "events" is collected
-        # Or skip specific CRDs you don't need
-        # if resource_name in ["events.events.k8s.io"]:
-        #     continue
+        # Never collect Secret objects: artifacts of this public repository must not contain
+        # credential material. They stayed out before only as a side effect of the broken parse
+        # above (secrets has no shortname); now that shortname-less rows are parsed, skip them.
+        if kind == "Secret":
+            continue
 
         resource = Resource(api_version=api_version, kind=resource_name)
         if is_namespaced_str == 'true':
