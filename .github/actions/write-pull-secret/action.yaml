@@ -1,0 +1,27 @@
+name: Write RHOAI pull secret for Kind
+description: >-
+  Writes the Red Hat registry pull secret to secrets/rhoai-pull-secret.json
+  with restrictive permissions, for the kind node to mount as
+  /var/lib/kubelet/config.json.
+
+inputs:
+  pull-secret:
+    description: 'Red Hat registry pull secret JSON (from secrets.REDHAT_REGISTRY_PULL_SECRET)'
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Write RHOAI pull secret for Kind
+      shell: bash
+      env:
+        REDHAT_REGISTRY_PULL_SECRET: ${{ inputs.pull-secret }}
+      run: |
+        if [ -z "$REDHAT_REGISTRY_PULL_SECRET" ]; then
+          echo "REDHAT_REGISTRY_PULL_SECRET is not available" >&2
+          exit 1
+        fi
+        mkdir -p secrets
+        umask 077
+        printf '%s' "$REDHAT_REGISTRY_PULL_SECRET" > secrets/rhoai-pull-secret.json
+        chmod 600 secrets/rhoai-pull-secret.json

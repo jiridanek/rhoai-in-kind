@@ -8,9 +8,9 @@ downstream test suites depend on:
 - `odh-notebook-controller` (components/09-kf-notebooks oauth-proxy args),
 - DSPO (dspo-parameters ConfigMap, components/03-kf-pipelines.yaml).
 
-S5 collects every container image referenced by those rendered manifests plus the workflow
-node/istio images and verifies each exists in its OCI registry with a linux/amd64 entry,
-without downloading a single layer byte.
+S5 collects every container image referenced by those rendered manifests plus the
+workflow/composite-action node/istio images and verifies each exists in its OCI registry
+with a linux/amd64 entry, without downloading a single layer byte.
 """
 
 from __future__ import annotations
@@ -514,8 +514,12 @@ def _collect_rendered_image_refs(rendered: dict[str, list[dict]]) -> set[str]:
 
 
 def _collect_workflow_image_refs(repo_root: Path) -> set[str]:
+    """kindest/node and istio/pilot refs from workflows and the composite actions they call."""
     refs: set[str] = set()
-    for path in sorted((repo_root / ".github/workflows").glob("*.yaml")):
+    for path in [
+        *sorted((repo_root / ".github/workflows").glob("*.yaml")),
+        *sorted((repo_root / ".github/actions").glob("*/action.y*ml")),
+    ]:
         for doc in _yaml_docs(path.read_text(encoding="utf-8")):
             for text in _iter_strings(doc):
                 for match in IMAGE_REF_RE.findall(text):
