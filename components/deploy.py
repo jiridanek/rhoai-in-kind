@@ -174,8 +174,8 @@ def _deploy(workbench_branch: str) -> None:
             "kubectl wait --for=condition=Ready pod -l app.kubernetes.io/part-of=kyverno -n kyverno --timeout=120s"))
 
     with gha_log_group("Install cert-manager"):
-        version = "v1.18.2"
-        cert_manager_yaml = f"https://github.com/jetstack/cert-manager/releases/download/{version}/cert-manager.yaml"
+        version = "v1.22.0"
+        cert_manager_yaml = f"https://github.com/cert-manager/cert-manager/releases/download/{version}/cert-manager.yaml"
         sh(f"kubectl apply -f {cert_manager_yaml}")
         sh("kubectl wait deployment.apps --for condition=Available --selector app.kubernetes.io/instance=cert-manager --all-namespaces --timeout 5m")
 
