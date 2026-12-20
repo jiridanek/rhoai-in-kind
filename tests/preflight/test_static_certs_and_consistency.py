@@ -8,7 +8,8 @@ the resulting CA satisfies the strict-chain validators of every downstream TLS c
   validates the *.apps.127.0.0.1.sslip.io leaf chain inside the kind cluster.
 
 S4 pins the cross-file invariants that historically drifted between deploy.py, the GitHub
-workflows, the kind cluster config, and the ods-ci/Cypress/oauth-server user inventories.
+workflows and their local composite actions, the kind cluster config, and the
+ods-ci/Cypress/oauth-server user inventories.
 """
 
 from __future__ import annotations
@@ -55,6 +56,16 @@ def _workflows(repo_root: Path) -> dict[str, dict]:
         for path in sorted((repo_root / ".github/workflows").glob("*.yaml"))
         for doc in _yaml_docs(_read(repo_root, ".github/workflows/" + path.name))
         if "jobs" in doc
+    }
+
+
+def _github_actions(repo_root: Path) -> dict[str, dict]:
+    """Local composite actions under .github/actions/, keyed by action directory name."""
+    return {
+        path.parent.name: doc
+        for path in sorted((repo_root / ".github/actions").glob("*/action.y*ml"))
+        for doc in _yaml_docs(path.read_text(encoding="utf-8"))
+        if isinstance(doc, dict)
     }
 
 
@@ -205,26 +216,28 @@ def test_istio_version_matches_across_deploy_and_workflows(repo_root: Path) -> N
     """S4: `docker.io/istio/pilot` pre-pull tags must equal ISTIO_VERSION in deploy.py.
 
     Downstream consumers: components/deploy.py runs `istioctl install` with ISTIO_VERSION,
-    which pulls docker.io/istio/pilot:<ISTIO_VERSION>; the workflows pre-pull the same tag
-    into the kind node so the install does not eat the istiod rollout budget. ods-ci and
-    odh-dashboard/Cypress reach every *.127.0.0.1.sslip.io URL through that istiod
-    (components/06-gateway.yaml), so a drifted pre-pull (commit eb84723) silently becomes
-    a no-op and the gateway readiness wait fails.
+    which pulls docker.io/istio/pilot:<ISTIO_VERSION>; the workflows and the composite
+    actions they call pre-pull the same tag into the kind node so the install does not eat
+    the istiod rollout budget. ods-ci and odh-dashboard/Cypress reach every
+    *.127.0.0.1.sslip.io URL through that istiod (components/06-gateway.yaml), so a
+    drifted pre-pull (commit eb84723) silently becomes a no-op and the gateway readiness
+    wait fails.
     """
     istio_version = re.search(r'ISTIO_VERSION\s*=\s*"([^"]+)"', _read(repo_root, "components/deploy.py"))
     assert istio_version, "components/deploy.py must define ISTIO_VERSION"
     pilot_refs = sorted(
         {
             match
-            for workflow in _workflows(repo_root).values()
-            for text in _iter_strings(workflow)
+            for doc in (*_workflows(repo_root).values(), *_github_actions(repo_root).values())
+            for text in _iter_strings(doc)
             for match in re.findall(r"docker\.io/istio/pilot:([\w.\-]+)", text)
         }
     )
-    assert pilot_refs, "workflows must pre-pull docker.io/istio/pilot for istiod"
+    assert pilot_refs, "workflows and composite actions must pre-pull docker.io/istio/pilot for istiod"
     assert set(pilot_refs) == {istio_version.group(1)}, (
-        f"workflows pre-pull istio/pilot {pilot_refs} but deploy.py installs {istio_version.group(1)}"
-        + "; a drifted pre-pull is a silent no-op and the real pull eats the rollout budget",
+        f"workflows and composite actions pre-pull istio/pilot {pilot_refs} but deploy.py"
+        + f" installs {istio_version.group(1)}; a drifted pre-pull is a silent no-op and the"
+        + " real pull eats the rollout budget",
     )
 
 
@@ -235,26 +248,27 @@ def test_kind_node_image_consistent_and_pre_k8s_1_35(repo_root: Path) -> None:
     Downstream consumers: odh-dashboard/Cypress waits for the kubelet event message
     "Created container: oauth-proxy" in testWorkbenchControlSuite.cy.ts and
     testWorkbenchStatus.cy.ts; Kubernetes 1.35 renamed it to "Container created", breaking
-    those waits (issue #98). The pre-pull steps in the three rhoai-in-kind workflows must
-    `docker pull` the exact image the helm/kind-action node_image input uses, otherwise the
+    those waits (issue #98). The pre-pull steps in the rhoai-in-kind workflows (now the
+    pre-pull-kind-image composite action) must `docker pull` the exact image the
+    kind-cluster composite action passes to helm/kind-action as node_image, otherwise the
     pre-pull is silently a no-op.
     """
     node_refs = sorted(
         {
             match
-            for workflow in _workflows(repo_root).values()
-            for text in _iter_strings(workflow)
+            for doc in (*_workflows(repo_root).values(), *_github_actions(repo_root).values())
+            for text in _iter_strings(doc)
             for match in re.findall(r"kindest/node:v[\d.]+(?:@sha256:[0-9a-f]+)?", text)
         }
     )
-    assert node_refs, "workflows must pin kindest/node with a digest"
+    assert node_refs, "workflows and composite actions must pin kindest/node with a digest"
     for ref in node_refs:
         assert re.search(r"@sha256:[0-9a-f]{64}$", ref), (
             f"kindest/node reference {ref} must pin a sha256 digest;"
-            + " a floating tag lets the workflow pre-pull and the kind node_image input drift apart"
+            + " a floating tag lets the pre-pull and the kind node_image input drift apart"
         )
     assert len(node_refs) == 1, (
-        f"kindest/node references drifted across workflows: {node_refs}"
+        f"kindest/node references drifted across workflows and composite actions: {node_refs}"
         + "; the pre-pull and the helm/kind-action node_image input must be the same digest",
     )
     versions = {re.search(r"v(\d+)\.(\d+)", ref).groups() for ref in node_refs}

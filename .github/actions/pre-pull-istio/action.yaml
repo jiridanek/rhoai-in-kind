@@ -1,0 +1,26 @@
+name: Pre-pull istio inside kind cluster
+description: >-
+  Pre-pulls the istio/pilot image on the host and loads it into the kind
+  cluster, so `istioctl install` (run by deploy.py) does not eat the istiod
+  rollout budget. CAUTION: the image must match ISTIO_VERSION in
+  components/deploy.py - a drifted pre-pull is silently a no-op.
+
+inputs:
+  image:
+    description: 'Full istio/pilot image reference'
+    required: false
+    default: "docker.io/istio/pilot:1.26.2"
+
+runs:
+  using: composite
+  steps:
+    - name: Pre-pull istio inside kind cluster
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        set -Eeuxo pipefail
+        timeout 120s bash -c 'while ! docker pull "$IMAGE"; do sleep 1; done'
+        # `kind load docker-image` imports via `ctr images import --all-platforms`, which
+        # fails on Docker 29's containerd image store (kind#4224). Import without --all-platforms.
+        docker save "$IMAGE" | docker exec -i kind-control-plane ctr --namespace=k8s.io images import --digests -
