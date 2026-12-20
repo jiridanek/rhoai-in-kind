@@ -171,6 +171,13 @@ spec:
     # creates a real duplicate, which the apiserver's own Pod validation rejects with "must be unique"
     # (confirmed live: this broke every notebook Pod in CI). Replicate the merge-by-mountPath explicitly:
     # if a volumeMount at our target path already exists, "replace" it in place; otherwise append/create.
+    #
+    # The /spec/volumes op below keeps the same replace-or-add discipline, keyed by volume NAME
+    # (names are unique within spec.volumes): Kyverno 1.20 applies a MutatingPolicy's JSONPatch
+    # TWICE per pod-create (PR #138; 1.19 applied it exactly once), so the previous blind
+    # "/spec/volumes/-" append duplicated service-ca-kube-api-access and the apiserver rejected
+    # every pod in CA-injected namespaces with
+    # spec.volumes[N].name: Duplicate value: "service-ca-kube-api-access".
     - patchType: JSONPatch
       jsonPatch:
         expression: >-
@@ -199,11 +206,15 @@ spec:
           )
           +
           [
-            JSONPatch{
-              op: "add",
-              path: has(object.spec.volumes) ? "/spec/volumes/-" : "/spec/volumes",
-              value: has(object.spec.volumes) ? variables.volume : dyn([variables.volume])
-            }
+            has(object.spec.volumes) && object.spec.volumes.exists(v, v.name == "service-ca-kube-api-access")
+              ? JSONPatch{
+                  op: "replace",
+                  path: "/spec/volumes/" + string(object.spec.volumes.map(v, v.name).indexOf("service-ca-kube-api-access")),
+                  value: variables.volume
+                }
+              : has(object.spec.volumes)
+                ? JSONPatch{op: "add", path: "/spec/volumes/-", value: variables.volume}
+                : JSONPatch{op: "add", path: "/spec/volumes", value: dyn([variables.volume])}
           ]
           +
           object.spec.containers.map(c,
