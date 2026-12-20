@@ -22,5 +22,5 @@ jobs:
       - uses: actions/checkout@v7
 
       # Build only for now; publishing needs Quay credentials (not configured yet).
-      - name: Build api-extension image
+      - name: Test and build api-extension image
         run: docker build --platform linux/amd64 -t quay.io/jdanek/api-extension:stable-2.x -f components/api-extension/Dockerfile components/api-extension/

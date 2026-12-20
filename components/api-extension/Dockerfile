@@ -23,6 +23,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . ./
+RUN CGO_ENABLED=0 go test -mod=mod -vet=off ./...
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -mod=mod -o /api-extension
 
 FROM fedora

@@ -17,7 +17,10 @@ tracing = [
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
-    "inline-snapshot"
+    "inline-snapshot",
+    "httpx2>=2.18.1",  # persistent HTTP Kubernetes API client in tests/preflight/_kube.py
+    "pyyaml>=6.0",  # kubeconfig parsing in tests/preflight/_kube.py
+    "cryptography>=44.0",  # b64/hex encoding helpers shared by _kube.py's kubeconfig parsing
 ]
 
 [tool.uv]
@@ -35,7 +38,12 @@ environments = [
 [tool.pytest]
 addopts = ["--strict-markers"]
 required_plugins = ["inline-snapshot"]
-testpaths = ["src"]
+testpaths = ["src", "tests"]
+markers = [
+    "static: fast offline preflight checks requiring no cluster",
+    "cluster: live Kind cluster preflight checks",
+    "dspa: full DataSciencePipelinesApplication reconciliation preflight check",
+]
 
 [tool.ruff]
 line-length = 120
