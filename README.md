@@ -93,7 +93,7 @@ jq -cn --arg username '<your registry.redhat.io username>' --arg password '<your
   '{auths:{"registry.redhat.io":{username:$username,password:$password,auth:(($username+":"+$password)|@base64)}}}' \
   > secrets/rhoai-pull-secret.json
 chmod 600 secrets/rhoai-pull-secret.json
-kind create cluster --config components/00-kind-cluster.yaml --image docker.io/kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+kind create cluster --config components/00-kind-cluster.yaml --image docker.io/kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d
 
 python3 components/deploy.py --workbench-branch=rhoai-2.25
 ```

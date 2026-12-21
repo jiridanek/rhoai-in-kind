@@ -96,10 +96,9 @@ jobs:
 
       - name: Kubernetes KinD Cluster
         id: kind-cluster
-        # Pinned by digest - see the kind-cluster action for the full v1.35.8 rationale
-        # (v1.35+ kubelet dropped container names from Created/Started events;
-        # components/02-kyverno/container-event-policy.yaml restores the pre-1.35
-        # message shape so odh-dashboard's oauth-proxy detection keeps working).
+        # Pinned by digest - see the kind-cluster action for the full v1.34.11 rationale
+        # (v1.35+ kubelet dropped container names from Created/Started events, which breaks
+        # odh-dashboard's oauth-proxy detection).
         uses: ./.github/actions/kind-cluster
 
       # CAUTION: must match ISTIO_VERSION in components/deploy.py - it drifted to 1.25.1 in the

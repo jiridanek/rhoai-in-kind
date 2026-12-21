@@ -331,7 +331,6 @@ def _deploy(workbench_branch: str) -> None:
         sh("timeout 30s bash -c 'while ! kubectl apply -f components/02-kyverno/notebook-routes-policy.yaml; do sleep 1; done'")
         sh("timeout 30s bash -c 'while ! kubectl apply -f components/02-kyverno/pipelines-routes-policy.yaml; do sleep 1; done'")
         sh("timeout 30s bash -c 'while ! kubectl apply -f components/02-kyverno/imagestream-status-policy.yaml; do sleep 1; done'")
-        sh("timeout 30s bash -c 'while ! kubectl apply -f components/02-kyverno/container-event-policy.yaml; do sleep 1; done'")
         # These CEL-based policy types report readiness as a boolean at .status.conditionStatus.ready,
         # not as a `Ready`-typed entry in the standard top-level .status.conditions[] that
         # `--for=condition=Ready` looks for - that form silently never matches and just burns the

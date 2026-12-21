@@ -6,10 +6,9 @@ inputs:
   node-image:
     description: 'Full kindest/node image reference (tag + digest)'
     required: false
-    # Pinned to v1.35.8 - one of kind v0.33.0's officially listed node images (digest from
-    # its release notes) - rather than kind's own default node image (v1.37.0); kind release
-    # notes recommend pinning by digest, not just tag, until node images get a different
-    # tagging scheme, which this still does. Matches what OpenShift 4.22 itself ships.
+    # Pinned to v1.34.11 rather than kind v0.33.0's own newer default node image
+    # (v1.37.0) - kind release notes recommend pinning by digest, not just tag, until node
+    # images get a different tagging scheme, which this still does.
     # Was pinned to v1.31.6 since April 2025 over a "dashboard tests fail on k8s 1.32"
     # comment that turned out to be unrelated to the Kubernetes version at all (see
     # components/deploy.py's "Check storage class" step and PR #77).
@@ -17,17 +16,11 @@ inputs:
     # container name from Created/Started event messages ("Container created" instead of
     # "Created container: <name>"), which breaks odh-dashboard's message-based oauth-proxy
     # detection in the Workbench status Progress tab (testWorkbenchControlSuite.cy.ts,
-    # testWorkbenchStatus.cy.ts) - confirmed via kubelet source diff, and unfixed on every
-    # dashboard ref this repo may pin (RHOAI 2.25 and the v2.x community stream; the fix,
-    # odh-dashboard PR #10391 parsing involvedObject.fieldPath, only exists on the v3
-    # stream and downstream rhoai-3.7+). Issue #140 made k8s >= 1.35 safe without touching
-    # the dashboard: components/02-kyverno/container-event-policy.yaml mutates the two bare
-    # messages back to the exact pre-1.35 kubelet format at admission time, so the node
-    # image no longer has to stay below 1.35 (which had also been skipping every kind
-    # v0.33-era node image build, e.g. the local-path-provisioner helperPod tolerations
-    # fixes of kubernetes-sigs/kind#4210).
+    # testWorkbenchStatus.cy.ts) - confirmed via kubelet source diff and unfixed on
+    # odh-dashboard main as of this writing. v1.34.11 is the latest kind image still on the
+    # pre-v1.35 kubelet message format, and matches what OpenShift 4.21 itself ships.
     # https://hub.docker.com/r/kindest/node/tags
-    default: "docker.io/kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0"
+    default: "docker.io/kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d"
 
 runs:
   using: composite

@@ -15,8 +15,8 @@ behavior differences between kind and "real" OpenShift CI stay predictable.
 | 4.18 (EUS) | 1.31 | |
 | 4.19 | 1.32 | |
 | 4.20 (EUS) | 1.33 | |
-| 4.21 | 1.34 | last OpenShift release on the pre-v1.35 kubelet event-message format |
-| 4.22 | 1.35.x | matches this repo's pinned `kindest/node:v1.35.8` (see below); confirmed via real CI job telemetry (`test-pytest-cnv-4.22-*` etc. on actual 4.22.8/4.22.9 clusters running Kubernetes v1.35.6), not just public release notes |
+| 4.21 | 1.34 | matches this repo's pinned `kindest/node:v1.34.11` (see below) |
+| 4.22 | 1.35.x | confirmed via real CI job telemetry (`test-pytest-cnv-4.22-*` etc. on actual 4.22.8/4.22.9 clusters running Kubernetes v1.35.6), not just public release notes |
 | 5.0 (in active nightly development) | 1.36.x | confirmed via `sd-srep-releases` Slack channel `ClusterImageSet` churn |
 
 ## Why this matters here
@@ -30,21 +30,20 @@ entirely (it only survives in `event.involvedObject.fieldPath`).
 odh-dashboard's Workbench-status "Progress" tab identifies the oauth-proxy
 container by string-matching `event.message` for `oauth-proxy`, which can
 never match the new message format — so the corresponding progress steps get
-stuck `Pending` forever. The fix (odh-dashboard PR #10391: parse
-`involvedObject.fieldPath`) only exists on the odh-dashboard v3 stream and its
-downstream `rhoai-3.7+` branches; it is absent from everything this repo can
-deploy while it must keep testing RHOAI 2.25 (`rhoai-2.25`, and the community
-v2.x tail: `v2.38.0`, `v2.38.1-odh`, `v2.38.2-odh`, `stable-2.x`).
+stuck `Pending` forever. This is not fixed upstream as of this writing.
 
-That is why this repo's kind `node_image` is pinned to `v1.35.8`
-(`.github/actions/kind-cluster/action.yaml`): instead of holding the node
-image below 1.35 forever (issue #98's original mitigation),
-`components/02-kyverno/container-event-policy.yaml` mutates the two bare
-kubelet messages back to the pre-1.35 format at admission time, keeping the
-deployed RHOAI 2.25 dashboard untouched. Full investigation: issues #98 and
-#140.
+That's why this repo's kind `node_image` is pinned to `v1.34.11` (see the
+comment above `node_image:` in each `.github/workflows/rhoai-in-kind-*.yaml`)
+rather than a newer kind default — `v1.34.11` is the latest kind node image
+still on the pre-v1.35 kubelet message format, and conveniently matches what
+OpenShift 4.21 itself ships. Full investigation: issue #98.
 
-**Before bumping `node_image` past v1.34.x** without that policy in place,
-confirm the target Kubernetes version is still below 1.35 — the static
-preflight suite enforces the pairing
-(`tests/preflight/test_static_certs_and_consistency.py`, S4).
+**OpenShift 4.21 / Kubernetes 1.34 is the ceiling this repo will ever test
+on while RHOAI 2.25 is the deployed product** (issue #140). RHOAI 2.25
+supports OpenShift 4.16-4.21 = Kubernetes 1.29-1.34
+(access.redhat.com/articles/rhoai-supported-configs); Kubernetes 1.35 maps
+to OpenShift 4.22, outside that envelope - and the odh-dashboard event
+parsing that 1.35's bare kubelet messages break is only fixed on the
+rhoai-3.x streams (opendatahub-io/odh-dashboard#10391 parses
+`involvedObject.fieldPath`), never in the 2.25 line. The S4 preflight test
+enforces the ceiling: the kind `node_image` must stay on `v1.34.x`.

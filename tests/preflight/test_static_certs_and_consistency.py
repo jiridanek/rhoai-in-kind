@@ -242,21 +242,24 @@ def test_istio_version_matches_across_deploy_and_workflows(repo_root: Path) -> N
 
 
 @pytest.mark.static
-def test_kind_node_image_consistent_and_k8s_1_35_event_policy(repo_root: Path) -> None:
-    """S4: one kindest/node digest everywhere, paired with the 1.35 event-format policy.
+def test_kind_node_image_consistent_and_pre_k8s_1_35(repo_root: Path) -> None:
+    """S4: one kindest/node digest everywhere, pinned at the RHOAI 2.25 ceiling (k8s 1.34).
 
     Downstream consumers: odh-dashboard/Cypress waits for the kubelet event message
     "Created container: oauth-proxy" in testWorkbenchControlSuite.cy.ts and
-    testWorkbenchStatus.cy.ts; Kubernetes 1.35 renamed it to the bare "Container created"
-    and moved the container name into involvedObject.fieldPath, breaking those waits
-    (issue #98). The pin may only track k8s >= 1.35 because
-    components/02-kyverno/container-event-policy.yaml mutates those events back to the
-    pre-1.35 message shape at admission time - a node image on Kubernetes >= 1.35 without
-    that policy re-breaks the workbench Progress tab (and the policy would be dead code
-    below 1.35, where kubelet never emits the bare messages). The pre-pull steps in the
-    rhoai-in-kind workflows (now the pre-pull-kind-image composite action) must
-    `docker pull` the exact image the kind-cluster composite action passes to
-    helm/kind-action as node_image, otherwise the pre-pull is silently a no-op.
+    testWorkbenchStatus.cy.ts; Kubernetes 1.35 renamed it to "Container created", breaking
+    those waits (issue #98). The pre-pull steps in the rhoai-in-kind workflows (now the
+    pre-pull-kind-image composite action) must `docker pull` the exact image the
+    kind-cluster composite action passes to helm/kind-action as node_image, otherwise the
+    pre-pull is silently a no-op.
+
+    The pin is not just an event-format workaround: RHOAI 2.25 supports OpenShift
+    4.16-4.21 = Kubernetes 1.29-1.34, so OpenShift 4.21 / Kubernetes 1.34 is the
+    ceiling this repo will ever test on while RHOAI 2.25 is the deployed product
+    (issue #140). Kubernetes 1.35 maps to OpenShift 4.22, outside the support
+    envelope, and the odh-dashboard event parsing that 1.35's bare kubelet messages
+    break is only fixed on the rhoai-3.x streams
+    (opendatahub-io/odh-dashboard#10391) - never in the 2.25 line.
     """
     node_refs = sorted(
         {
@@ -277,67 +280,14 @@ def test_kind_node_image_consistent_and_k8s_1_35_event_policy(repo_root: Path) -
         + "; the pre-pull and the helm/kind-action node_image input must be the same digest",
     )
     versions = {re.search(r"v(\d+)\.(\d+)", ref).groups() for ref in node_refs}
-    policy_text = _read(repo_root, "components/02-kyverno/container-event-policy.yaml")
-    policy_docs = [doc for doc in _yaml_docs(policy_text) if doc.get("kind") == "MutatingPolicy"]
-    if any((int(major), int(minor)) >= (1, 35) for major, minor in versions):
-        assert policy_docs, (
-            f"kindest/node {node_refs} is Kubernetes >= 1.35; kubelet changed the"
-            + ' "Created container:" event to the bare "Container created" in 1.35 and'
-            + " breaks odh-dashboard Cypress workbench waits (issue #98) unless"
-            + " components/02-kyverno/container-event-policy.yaml mutates the messages back"
-            + " to the pre-1.35 format"
-        )
-        for doc in policy_docs:
-            rules = doc["spec"]["matchConstraints"]["resourceRules"]
-            assert any(
-                rule.get("resources") == ["events"]
-                and "CREATE" in rule.get("operations", [])
-                and rule.get("apiGroups") == [""]
-                for rule in rules
-            ), (
-                doc["metadata"]["name"] + " must match CREATE of core/v1 events:"
-                + " kubelet POSTs container-lifecycle events through the legacy core/v1"
-                + " Events API (cmd/kubelet/app/server.go makeEventRecorder), which is the"
-                + " only place the bare v1.35 messages can be rewritten"
-            )
-        assert "'Container created'" in policy_text and "'Container started'" in policy_text, (
-            "container-event-policy.yaml must handle both bare v1.35 kubelet messages"
-            + " ('Container created' and 'Container started')"
-        )
-        # The policy can only fire if Kyverno actually admits Event requests: the stock
-        # v1.20.0 install.yaml ConfigMap filters [Event,*,*] from admission AND excludes
-        # the system:nodes group (kubelet's identity), so without the allow-event-admission
-        # patch every Event AdmissionReview is dropped with "admission request filtered
-        # because it appears in configmap resource filters" and the policy silently no-ops
-        # (verified live on kind v1.35.8).
-        allow_text = _read(repo_root, "components/02-kyverno/allow-event-admission.yaml")
-        allow_docs = [doc for doc in _yaml_docs(allow_text) if doc.get("kind") == "ConfigMap"]
-        assert allow_docs, (
-            "components/02-kyverno/allow-event-admission.yaml must exist: Kyverno's stock"
-            + " ConfigMap filters [Event,*,*] and excludes system:nodes, silently dropping"
-            + " every Event admission request before container-event-policy.yaml can run"
-        )
-        allow_data = allow_docs[0]["data"]
-        assert "excludeGroups" in allow_data and allow_data["excludeGroups"] is None, (
-            "allow-event-admission.yaml must delete excludeGroups via an explicit null:"
-            + " kubelet posts events as system:node:*, and system:nodes is excluded by"
-            + " default, so kubelet events would be dropped even without the Event filter"
-        )
-        filters = allow_data.get("resourceFilters") or ""
-        assert "[Event," not in filters, (
-            "the patched resourceFilters must not filter Events, or container-event-policy.yaml"
-            + " silently no-ops (admission requests are dropped before policy evaluation)"
-        )
-        for guard in ("[*/*,kube-system,*]", "[Node,*,*]", "[TokenReview,*,*]"):
-            assert guard in filters, (
-                f"the patched resourceFilters must keep the stock guard {guard}:"
-                + " dropping the rest of kyverno's default filters would admit"
-                + " self-referential and system noise into policy evaluation"
-            )
-        kustomization_text = _read(repo_root, "components/02-kyverno/kustomization.yaml")
-        assert "allow-event-admission.yaml" in kustomization_text, (
-            "components/02-kyverno/kustomization.yaml must apply allow-event-admission.yaml"
-        )
+    assert all((int(major), int(minor)) == (1, 34) for major, minor in versions), (
+        f"kindest/node {node_refs} must stay on Kubernetes 1.34.x: OpenShift 4.21 /"
+        + " k8s 1.34 is the ceiling RHOAI 2.25 supports (4.16-4.21 = k8s 1.29-1.34),"
+        + " and k8s >= 1.35 maps to OpenShift 4.22, outside the support envelope;"
+        + " its bare 'Container created' kubelet events also break odh-dashboard 2.25's"
+        + " workbench Progress matching, with no fix ever coming to the 2.25 line"
+        + " (issues #98, #140; see docs/kubernetes-openshift-version-matrix.md)"
+    )
 
 
 @pytest.mark.static
