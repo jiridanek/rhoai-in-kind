@@ -243,7 +243,7 @@ def test_istio_version_matches_across_deploy_and_workflows(repo_root: Path) -> N
 
 @pytest.mark.static
 def test_kind_node_image_consistent_and_pre_k8s_1_35(repo_root: Path) -> None:
-    """S4: one kindest/node digest everywhere, pinned below Kubernetes 1.35.
+    """S4: one kindest/node digest everywhere, pinned at the RHOAI 2.25 ceiling (k8s 1.34).
 
     Downstream consumers: odh-dashboard/Cypress waits for the kubelet event message
     "Created container: oauth-proxy" in testWorkbenchControlSuite.cy.ts and
@@ -252,6 +252,14 @@ def test_kind_node_image_consistent_and_pre_k8s_1_35(repo_root: Path) -> None:
     pre-pull-kind-image composite action) must `docker pull` the exact image the
     kind-cluster composite action passes to helm/kind-action as node_image, otherwise the
     pre-pull is silently a no-op.
+
+    The pin is not just an event-format workaround: RHOAI 2.25 supports OpenShift
+    4.16-4.21 = Kubernetes 1.29-1.34, so OpenShift 4.21 / Kubernetes 1.34 is the
+    ceiling this repo will ever test on while RHOAI 2.25 is the deployed product
+    (issue #140). Kubernetes 1.35 maps to OpenShift 4.22, outside the support
+    envelope, and the odh-dashboard event parsing that 1.35's bare kubelet messages
+    break is only fixed on the rhoai-3.x streams
+    (opendatahub-io/odh-dashboard#10391) - never in the 2.25 line.
     """
     node_refs = sorted(
         {
@@ -272,10 +280,13 @@ def test_kind_node_image_consistent_and_pre_k8s_1_35(repo_root: Path) -> None:
         + "; the pre-pull and the helm/kind-action node_image input must be the same digest",
     )
     versions = {re.search(r"v(\d+)\.(\d+)", ref).groups() for ref in node_refs}
-    assert all((int(major), int(minor)) < (1, 35) for major, minor in versions), (
-        f"kindest/node {node_refs} is Kubernetes >= 1.35; kubelet changed the"
-        + ' "Created container:" event to "Container created" in 1.35 and breaks odh-dashboard'
-        + " Cypress workbench waits (issue #98)"
+    assert all((int(major), int(minor)) == (1, 34) for major, minor in versions), (
+        f"kindest/node {node_refs} must stay on Kubernetes 1.34.x: OpenShift 4.21 /"
+        + " k8s 1.34 is the ceiling RHOAI 2.25 supports (4.16-4.21 = k8s 1.29-1.34),"
+        + " and k8s >= 1.35 maps to OpenShift 4.22, outside the support envelope;"
+        + " its bare 'Container created' kubelet events also break odh-dashboard 2.25's"
+        + " workbench Progress matching, with no fix ever coming to the 2.25 line"
+        + " (issues #98, #140; see docs/kubernetes-openshift-version-matrix.md)"
     )
 
 
