@@ -70,7 +70,7 @@ jobs:
           # by the time cluster-logs is collected the workbench pod is often already torn down, so
           # eventss.yaml (which retains pull events after pod deletion) is the reliable source.
           # CAUTION: entries using the "TAG" placeholder (substituted at runtime from
-          # env.NOTEBOOK_IMAGE_TAG) are pinned to the job's WORKBENCH_BRANCH above; keep both in
+          # env.NOTEBOOK_IMAGE_TAG) are pinned to the rhoai-in-kind job's WORKBENCH_BRANCH below; keep both in
           # sync if that version bumps - re-derive from a fresh run's cluster-logs rather than
           # guessing, since the notebooks repo's own manifests/base kustomize still has unresolved
           # "-n_PLACEHOLDER" build-time placeholders for the current (n) image tags. Entries
@@ -199,7 +199,7 @@ jobs:
               # https://github.com/jiridanek/rhoai-in-kind/issues/67 - fixed via the
               # image-puller DaemonSet steps below (see their comments for the RHOAIENG-56335 /
               # che-incubator/kubernetes-image-puller background).
-              # CAUTION: image tags are pinned to the job's WORKBENCH_BRANCH env above; keep in sync.
+              # CAUTION: image tags are pinned to the rhoai-in-kind job's WORKBENCH_BRANCH env below; keep in sync.
               #
               # The DSPA (Data Science Pipelines Application) this test spins up is per-project and
               # created fresh by the robot test's own Suite Setup ("Create Pipeline Server"), not by
@@ -259,7 +259,7 @@ jobs:
           else:
               for tok in tokens:
                   if not any(tok.lower() in label(e).lower() for e in ENTRIES):
-                      print(f"::error::test_case_filter token {tok!r} matched 0 ods-ci matrix entries. Available entries: {', '.join(label(e) for e in ENTRIES)}", file=sys.stderr)
+                      print(f"::error::test_case_filter token {tok!r} matched 0 ods-ci matrix entries. Available entries: {', '.join(label(e) for e in ENTRIES)}")
                       sys.exit(1)
               selected = [e for e in ENTRIES if any(tok.lower() in label(e).lower() for tok in tokens)]
 

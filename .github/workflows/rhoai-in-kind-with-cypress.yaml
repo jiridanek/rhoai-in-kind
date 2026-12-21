@@ -81,7 +81,7 @@ jobs:
           else:
               for tok in tokens:
                   if not any(tok.lower() in case.lower() for case in TEST_CASES):
-                      print(f"::error::test_case_filter token {tok!r} matched 0 cypress matrix entries. Available entries: {', '.join(TEST_CASES)}", file=sys.stderr)
+                      print(f"::error::test_case_filter token {tok!r} matched 0 cypress matrix entries. Available entries: {', '.join(TEST_CASES)}")
                       sys.exit(1)
               selected = [case for case in TEST_CASES if any(tok.lower() in case.lower() for tok in tokens)]
 

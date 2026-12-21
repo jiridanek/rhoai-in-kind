@@ -675,7 +675,7 @@ def test_e2e_resolve_matrix_filtering(repo_root: Path, tmp_path: Path) -> None:
 
     proc = _run_matrix_resolver(ods_ci_script, github_output, "minimal-vscode, nonexistent-spec")
     assert proc.returncode != 0, "an ods-ci filter token matching 0 entries must fail resolve-matrix"
-    assert "::error::" in proc.stderr, "the failure must surface a ::error:: workflow annotation"
+    assert "::error::" in proc.stdout, "the failure must surface a ::error:: workflow annotation"
 
     proc = _run_matrix_resolver(cypress_script, github_output, "")
     assert proc.returncode == 0, f"empty cypress filter must select every spec: {proc.stderr}"
@@ -690,7 +690,7 @@ def test_e2e_resolve_matrix_filtering(repo_root: Path, tmp_path: Path) -> None:
 
     proc = _run_matrix_resolver(cypress_script, github_output, "nonexistent")
     assert proc.returncode != 0, "a cypress filter token matching 0 entries must fail resolve-matrix"
-    assert "::error::" in proc.stderr, "the failure must surface a ::error:: workflow annotation"
+    assert "::error::" in proc.stdout, "the failure must surface a ::error:: workflow annotation"
 
 
 def _pytest_marks(decorator_list: list[ast.expr]) -> set[str]:
@@ -717,10 +717,10 @@ def test_every_cluster_test_belongs_to_one_gate_level(repo_root: Path) -> None:
     `-m level1`, `-m level2`, `-m "level3 and not dspa"` and `-m "level3 and dspa"` pytest
     selections; a @pytest.mark.cluster test without exactly one of
     @pytest.mark.level1/level2/level3 is selected by none of them and silently never runs,
-    orphaning it outside cluster-gate.
+    orphaning it outside cluster-gate. DSPA tests are pinned to level3 for the same reason.
     """
-    cluster_files = sorted((repo_root / "tests/preflight").glob("test_cluster_*.py"))
-    assert cluster_files, "tests/preflight must keep its test_cluster_*.py files"
+    cluster_files = sorted((repo_root / "tests").rglob("test_*.py"))
+    assert cluster_files, "the test suite must keep its test_*.py files under tests/"
     checked = 0
     for path in cluster_files:
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -737,7 +737,13 @@ def test_every_cluster_test_belongs_to_one_gate_level(repo_root: Path) -> None:
                 + f" levels {sorted(gate_levels)}; it must carry exactly one of"
                 + " @pytest.mark.level1/level2/level3 or cluster-gate's -m selections never run it"
             )
-    assert checked, "no @pytest.mark.cluster tests found in tests/preflight/test_cluster_*.py"
+            if "dspa" in marks:
+                assert "cluster" in marks and "level3" in marks, (
+                    f"{path.name}:{node.lineno} {node.name} is @pytest.mark.dspa but is not"
+                    + " @pytest.mark.cluster+level3; ci.yaml's \"-m 'level3 and dspa'\" selection"
+                    + " would silently skip it"
+                )
+    assert checked, "no @pytest.mark.cluster tests found anywhere under tests/"
 
 
 @pytest.mark.static
