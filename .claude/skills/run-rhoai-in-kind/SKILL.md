@@ -27,7 +27,7 @@ podman machine start
 kind version   # v0.33.0 verified working
 kubectl version --client
 python3 --version   # needs 3.13, per pyproject.toml requires-python
-node --version   # v26.7.0 verified working even though CI pins Node 20 -
+node --version   # v26.7.0 verified working; CI pins 26.x -
                  # this repo's own tooling has no Node-version-specific code
 ```
 

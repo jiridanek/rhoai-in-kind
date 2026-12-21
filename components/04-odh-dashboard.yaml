@@ -20,6 +20,14 @@ kind: Application
 metadata:
   name: odh-dashboard
   namespace: argocd
+  annotations:
+    # Scope refreshes to the kustomize closure of manifests/rhoai/onprem:
+    # manifests/rhoai/shared, manifests/common, manifests/modular-architecture and
+    # manifests/core-bases never leave manifests/. ArgoCD 3.6.7 honors the annotation on
+    # the depth: 1 shallow clones of components/01-argocd/repo-secrets.yaml
+    # (https://github.com/argoproj/argo-cd/pull/30565), so a moved rhoai-2.25 tag whose
+    # diff misses manifests/ keeps the rendered-manifest cache instead of re-rendering.
+    argocd.argoproj.io/manifest-generate-paths: /manifests
 spec:
   syncPolicy:
     syncOptions:

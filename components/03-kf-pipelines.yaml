@@ -20,6 +20,14 @@ kind: Application
 metadata:
   name: kf-pipelines
   namespace: argocd
+  annotations:
+    # Scope refreshes to the kustomize closure of config/overlays/rhoai: config/base and
+    # config/argo (plus the config/crd, config/rbac, config/manager, config/prometheus,
+    # config/configmaps trees they reference) never leave config/. ArgoCD 3.6.7 honors the
+    # annotation on the depth: 1 shallow clones of components/01-argocd/repo-secrets.yaml
+    # (https://github.com/argoproj/argo-cd/pull/30565), so a moved rhoai-2.25 tag whose
+    # diff misses config/ keeps the rendered-manifest cache instead of re-rendering.
+    argocd.argoproj.io/manifest-generate-paths: /config
 spec:
   project: redhat-ods-applications
   destination:
