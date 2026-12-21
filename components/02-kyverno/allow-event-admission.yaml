@@ -1,0 +1,91 @@
+---
+# Kyverno's stock ConfigMap (shipped inside the pinned v1.20.0 install.yaml) drops every
+# Event admission request before any MutatingPolicy can run, which silently no-ops
+# restore-pre-1-35-container-event-messages (verified live on kind v1.35.8 with
+# `kubectl logs -v=4`: "admission request filtered because it appears in configmap
+# resource filters", pkg/webhooks/handlers/filter.go):
+#   1. resourceFilters carries "[Event,*,*]" - all core/v1 Events are filtered cluster-wide.
+#   2. excludeGroups carries "system:nodes" - kubelet posts container events as
+#      system:node:<node>, so even without the Event filter those requests are excluded.
+# pkg/config load() REPLACES the whole filter list from this ConfigMap (reset + parse), so
+# this patch carries the full stock v1.20.0 list minus the [Event,*,*] entry and deletes
+# excludeGroups outright. Keep in sync with the pinned install.yaml on the next Kyverno
+# bump (the S4 test guards the Event exclusion and the stock entries below). Cost: every
+# Event CREATE in non-excluded namespaces now goes through the Kyverno webhook.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kyverno
+  namespace: kyverno
+data:
+  resourceFilters: >-
+    [*/*,kyverno,*] [*/*,kube-system,*] [*/*,kube-public,*] [*/*,kube-node-lease,*] [Node,*,*]
+    [Node/?*,*,*] [APIService,*,*] [APIService/?*,*,*] [TokenReview,*,*] [SubjectAccessReview,*,*]
+    [SelfSubjectAccessReview,*,*] [Binding,*,*] [Pod/binding,*,*] [ReplicaSet,*,*] [ReplicaSet/?*,*,*]
+    [EphemeralReport,*,*] [ClusterEphemeralReport,*,*] [ClusterRole,*,kyverno:admission-controller]
+    [ClusterRole,*,kyverno:admission-controller:core]
+    [ClusterRole,*,kyverno:admission-controller:additional]
+    [ClusterRole,*,kyverno:background-controller] [ClusterRole,*,kyverno:background-controller:core]
+    [ClusterRole,*,kyverno:background-controller:additional]
+    [ClusterRole,*,kyverno:cleanup-controller] [ClusterRole,*,kyverno:cleanup-controller:core]
+    [ClusterRole,*,kyverno:cleanup-controller:additional] [ClusterRole,*,kyverno:reports-controller]
+    [ClusterRole,*,kyverno:reports-controller:core]
+    [ClusterRole,*,kyverno:reports-controller:additional]
+    [ClusterRoleBinding,*,kyverno:admission-controller]
+    [ClusterRoleBinding,*,kyverno:background-controller]
+    [ClusterRoleBinding,*,kyverno:cleanup-controller]
+    [ClusterRoleBinding,*,kyverno:reports-controller]
+    [ServiceAccount,kyverno,kyverno-admission-controller]
+    [ServiceAccount/?*,kyverno,kyverno-admission-controller]
+    [ServiceAccount,kyverno,kyverno-background-controller]
+    [ServiceAccount/?*,kyverno,kyverno-background-controller]
+    [ServiceAccount,kyverno,kyverno-cleanup-controller]
+    [ServiceAccount/?*,kyverno,kyverno-cleanup-controller]
+    [ServiceAccount,kyverno,kyverno-reports-controller]
+    [ServiceAccount/?*,kyverno,kyverno-reports-controller] [Role,kyverno,kyverno:admission-controller]
+    [Role,kyverno,kyverno:background-controller] [Role,kyverno,kyverno:cleanup-controller]
+    [Role,kyverno,kyverno:reports-controller] [RoleBinding,kyverno,kyverno:admission-controller]
+    [RoleBinding,kyverno,kyverno:background-controller]
+    [RoleBinding,kyverno,kyverno:cleanup-controller] [RoleBinding,kyverno,kyverno:reports-controller]
+    [ConfigMap,kyverno,kyverno] [ConfigMap,kyverno,kyverno-metrics]
+    [Deployment,kyverno,kyverno-admission-controller]
+    [Deployment/?*,kyverno,kyverno-admission-controller]
+    [Deployment,kyverno,kyverno-background-controller]
+    [Deployment/?*,kyverno,kyverno-background-controller]
+    [Deployment,kyverno,kyverno-cleanup-controller] [Deployment/?*,kyverno,kyverno-cleanup-controller]
+    [Deployment,kyverno,kyverno-reports-controller] [Deployment/?*,kyverno,kyverno-reports-controller]
+    [Pod,kyverno,kyverno-admission-controller-*] [Pod/?*,kyverno,kyverno-admission-controller-*]
+    [Pod,kyverno,kyverno-background-controller-*] [Pod/?*,kyverno,kyverno-background-controller-*]
+    [Pod,kyverno,kyverno-cleanup-controller-*] [Pod/?*,kyverno,kyverno-cleanup-controller-*]
+    [Pod,kyverno,kyverno-reports-controller-*] [Pod/?*,kyverno,kyverno-reports-controller-*]
+    [Job,kyverno,kyverno-hook-pre-delete] [Job/?*,kyverno,kyverno-hook-pre-delete]
+    [NetworkPolicy,kyverno,kyverno-admission-controller]
+    [NetworkPolicy/?*,kyverno,kyverno-admission-controller]
+    [NetworkPolicy,kyverno,kyverno-background-controller]
+    [NetworkPolicy/?*,kyverno,kyverno-background-controller]
+    [NetworkPolicy,kyverno,kyverno-cleanup-controller]
+    [NetworkPolicy/?*,kyverno,kyverno-cleanup-controller]
+    [NetworkPolicy,kyverno,kyverno-reports-controller]
+    [NetworkPolicy/?*,kyverno,kyverno-reports-controller]
+    [PodDisruptionBudget,kyverno,kyverno-admission-controller]
+    [PodDisruptionBudget/?*,kyverno,kyverno-admission-controller]
+    [PodDisruptionBudget,kyverno,kyverno-background-controller]
+    [PodDisruptionBudget/?*,kyverno,kyverno-background-controller]
+    [PodDisruptionBudget,kyverno,kyverno-cleanup-controller]
+    [PodDisruptionBudget/?*,kyverno,kyverno-cleanup-controller]
+    [PodDisruptionBudget,kyverno,kyverno-reports-controller]
+    [PodDisruptionBudget/?*,kyverno,kyverno-reports-controller] [Service,kyverno,kyverno-svc]
+    [Service/?*,kyverno,kyverno-svc] [Service,kyverno,kyverno-svc-metrics]
+    [Service/?*,kyverno,kyverno-svc-metrics] [Service,kyverno,kyverno-background-controller-metrics]
+    [Service/?*,kyverno,kyverno-background-controller-metrics]
+    [Service,kyverno,kyverno-cleanup-controller] [Service/?*,kyverno,kyverno-cleanup-controller]
+    [Service,kyverno,kyverno-cleanup-controller-metrics]
+    [Service/?*,kyverno,kyverno-cleanup-controller-metrics]
+    [Service,kyverno,kyverno-reports-controller-metrics]
+    [Service/?*,kyverno,kyverno-reports-controller-metrics]
+    [ServiceMonitor,kyverno,kyverno-admission-controller]
+    [ServiceMonitor,kyverno,kyverno-background-controller]
+    [ServiceMonitor,kyverno,kyverno-cleanup-controller]
+    [ServiceMonitor,kyverno,kyverno-reports-controller] [Secret,kyverno,kyverno-svc.kyverno.svc.*]
+    [Secret,kyverno,kyverno-cleanup-controller.kyverno.svc.*]
+  excludeGroups: null

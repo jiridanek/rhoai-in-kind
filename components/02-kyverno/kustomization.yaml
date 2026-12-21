@@ -9,6 +9,12 @@ resources:
 
 patches:
   - path: success-events-config.yaml
+  # Kyverno's stock ConfigMap silently drops all Event admission requests (and all
+  # kubelet-originated requests via excludeGroups: system:nodes) before any MutatingPolicy
+  # runs - without this, container-event-policy.yaml no-ops and the k8s >= 1.35 node pin
+  # re-breaks the workbench Progress tab. See allow-event-admission.yaml for the live
+  # evidence and the full filter-list rationale.
+  - path: allow-event-admission.yaml
   # install.yaml bakes in `--omitEvents=PolicyApplied,PolicySkipped` on these 3 controllers, which
   # silently overrides the ConfigMap's generateSuccessEvents/successEventActions above (confirmed by
   # a "generateSuccessEvents is enabled but PolicyApplied is in omitEvents" log warning otherwise).

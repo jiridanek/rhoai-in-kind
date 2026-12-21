@@ -304,6 +304,40 @@ def test_kind_node_image_consistent_and_k8s_1_35_event_policy(repo_root: Path) -
             "container-event-policy.yaml must handle both bare v1.35 kubelet messages"
             + " ('Container created' and 'Container started')"
         )
+        # The policy can only fire if Kyverno actually admits Event requests: the stock
+        # v1.20.0 install.yaml ConfigMap filters [Event,*,*] from admission AND excludes
+        # the system:nodes group (kubelet's identity), so without the allow-event-admission
+        # patch every Event AdmissionReview is dropped with "admission request filtered
+        # because it appears in configmap resource filters" and the policy silently no-ops
+        # (verified live on kind v1.35.8).
+        allow_text = _read(repo_root, "components/02-kyverno/allow-event-admission.yaml")
+        allow_docs = [doc for doc in _yaml_docs(allow_text) if doc.get("kind") == "ConfigMap"]
+        assert allow_docs, (
+            "components/02-kyverno/allow-event-admission.yaml must exist: Kyverno's stock"
+            + " ConfigMap filters [Event,*,*] and excludes system:nodes, silently dropping"
+            + " every Event admission request before container-event-policy.yaml can run"
+        )
+        allow_data = allow_docs[0]["data"]
+        assert "excludeGroups" in allow_data and allow_data["excludeGroups"] is None, (
+            "allow-event-admission.yaml must delete excludeGroups via an explicit null:"
+            + " kubelet posts events as system:node:*, and system:nodes is excluded by"
+            + " default, so kubelet events would be dropped even without the Event filter"
+        )
+        filters = allow_data.get("resourceFilters") or ""
+        assert "[Event," not in filters, (
+            "the patched resourceFilters must not filter Events, or container-event-policy.yaml"
+            + " silently no-ops (admission requests are dropped before policy evaluation)"
+        )
+        for guard in ("[*/*,kube-system,*]", "[Node,*,*]", "[TokenReview,*,*]"):
+            assert guard in filters, (
+                f"the patched resourceFilters must keep the stock guard {guard}:"
+                + " dropping the rest of kyverno's default filters would admit"
+                + " self-referential and system noise into policy evaluation"
+            )
+        kustomization_text = _read(repo_root, "components/02-kyverno/kustomization.yaml")
+        assert "allow-event-admission.yaml" in kustomization_text, (
+            "components/02-kyverno/kustomization.yaml must apply allow-event-admission.yaml"
+        )
 
 
 @pytest.mark.static
