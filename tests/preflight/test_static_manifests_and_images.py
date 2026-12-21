@@ -340,6 +340,53 @@ def test_kf_notebook_controller_pod_label_for_ods_ci(
         + " component.opendatahub.io/name=kf-notebook-controller",
     )
 
+
+@pytest.mark.static
+def test_kyverno_controllers_render_crd_watcher_with_rbac(
+    rendered_manifests: dict[str, list[dict]],
+) -> None:
+    """S2: both Kyverno controllers must render --crdWatcher=true and its list/watch RBAC.
+
+    Downstream consumers: generate-httproute-for-pipeline and generate-tlsroute-for-notebook map
+    their trigger GVKs through the background controller's RESTMapper, which only refreshes on
+    the 15m --resyncPeriod poll unless the CRD-watcher informer invalidates its discovery cache
+    (kyverno/kyverno#17482). Gateway API's HTTPRoute/TLSRoute CRDs install at "Install Istio"
+    in deploy.py, after the controller's first discovery snapshot, and without the watcher every
+    generate run failed with "no matches for kind" (issue #96 - the reason deploy.py used to
+    restart the whole deployment; the restart was dropped in #139). The admission controller
+    needs the same for DataSciencePipelinesApplication, created by DSPO's ArgoCD sync partway
+    through deploy.py. install.yaml bakes --crdWatcher=false and grants only `get` on
+    customresourcedefinitions in both core ClusterRoles, so the appended --crdWatcher=true must
+    stay LAST in the args (Go flag last-wins) and a Kyverno bump that reorders ClusterRole
+    rules[] would silently misapply the list/watch patch onto another rule.
+    """
+    kyverno = rendered_manifests["components/02-kyverno"]
+    for name in ("kyverno-admission-controller", "kyverno-background-controller"):
+        args = [str(arg) for arg in _pod_spec(_deployment(kyverno, name))["containers"][0].get("args", [])]
+        watcher_args = [arg for arg in args if arg.startswith("--crdWatcher=")]
+        assert watcher_args and watcher_args[-1] == "--crdWatcher=true", (
+            f"{name} must render --crdWatcher=true as its last --crdWatcher arg so it wins over"
+            + f" the --crdWatcher=false baked into install.yaml; args: {args}",
+        )
+    for name in ("kyverno:admission-controller:core", "kyverno:background-controller:core"):
+        clusterrole = next(
+            doc
+            for doc in kyverno
+            if doc.get("kind") == "ClusterRole" and doc.get("metadata", {}).get("name") == name
+        )
+        crd_rules = [
+            rule
+            for rule in clusterrole.get("rules", [])
+            if "apiextensions.k8s.io" in rule.get("apiGroups", [])
+            and "customresourcedefinitions" in rule.get("resources", [])
+        ]
+        assert any({"list", "watch"} <= set(rule.get("verbs", [])) for rule in crd_rules), (
+            f"ClusterRole {name} must grant list+watch on customresourcedefinitions for the"
+            + " CRD-watcher informer; customresourcedefinitions rules:"
+            + f" {[rule.get('verbs') for rule in crd_rules]}",
+        )
+
+
 # -------------------------------------------------------------------------------------- S5 ---
 
 IMAGE_REF_RE = re.compile(

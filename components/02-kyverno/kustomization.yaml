@@ -62,8 +62,28 @@ patches:
       version: v1
       kind: Deployment
       name: kyverno-admission-controller
+  # The background-controller has the same stale-CRD-cache problem one level up: its RESTMapper
+  # (pkg/utils/restmapper.GetRESTMapper) is what maps generate-httproute-for-pipeline /
+  # generate-tlsroute-for-notebook triggers to GVRs, and until v1.20.0 it wrapped a
+  # memory.NewMemCacheClient that nothing ever invalidated. v1.20.0 delegates it to the dclient
+  # mapper the --crdWatcher informer invalidates (kyverno/kyverno#17482), but install.yaml still
+  # bakes --crdWatcher=false (the flag is a BoolVar shared by every Kyverno binary, see
+  # cmd/internal/flag.go, so this appended value wins). Without it, Gateway API's HTTPRoute/TLSRoute
+  # CRDs - installed at "Install Istio", long after the controller's first discovery snapshot - fail
+  # every generate run with "no matches for kind ..." for up to the 15m --resyncPeriod poll; deploy.py
+  # used to paper over that by restarting the deployment once every CRD had landed (#96, dropped in #139).
+  - patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --crdWatcher=true
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: kyverno-background-controller
   # The crdWatcher informer needs list/watch on customresourcedefinitions; install.yaml's aggregated
-  # ClusterRole only grants `get` (matching the Helm chart's default crdWatcher: false RBAC).
+  # ClusterRoles (kyverno:admission-controller:core, kyverno:background-controller:core) only
+  # grant `get` (matching the Helm chart's default crdWatcher: false RBAC).
   - patch: |-
       - op: add
         path: /rules/0/verbs/-
@@ -76,3 +96,15 @@ patches:
       version: v1
       kind: ClusterRole
       name: kyverno:admission-controller:core
+  - patch: |-
+      - op: add
+        path: /rules/0/verbs/-
+        value: list
+      - op: add
+        path: /rules/0/verbs/-
+        value: watch
+    target:
+      group: rbac.authorization.k8s.io
+      version: v1
+      kind: ClusterRole
+      name: kyverno:background-controller:core
