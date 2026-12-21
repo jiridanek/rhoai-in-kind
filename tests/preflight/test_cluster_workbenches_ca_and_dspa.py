@@ -80,6 +80,7 @@ def _config_map_value(kube: KubeClient, namespace: str, name: str, key: str) -> 
 
 
 @pytest.mark.cluster
+@pytest.mark.level1
 def test_kyverno_policies_ready_and_gateway_programmed(kube: KubeClient) -> None:
     """Every Kyverno policy must be ready and the Gateway Programmed.
 
@@ -109,6 +110,7 @@ def test_kyverno_policies_ready_and_gateway_programmed(kube: KubeClient) -> None
 
 
 @pytest.mark.cluster
+@pytest.mark.level1
 def test_namespace_ca_propagation_service_ca_and_update_survival(kube: KubeClient, probe_project: str) -> None:
     """CA propagation into a fresh project, plus the Namespace UPDATE survival regression.
 
@@ -182,6 +184,7 @@ def test_namespace_ca_propagation_service_ca_and_update_survival(kube: KubeClien
 
 
 @pytest.mark.cluster
+@pytest.mark.level1
 def test_in_pod_ssl_cert_file_coredns_and_besteffort_qos(kube: KubeClient, probe_project: str) -> None:
     """One zero-pull probe Pod proves DNS, TLS trust, SSL_CERT_FILE and QoS at once.
 
@@ -244,6 +247,7 @@ def test_in_pod_ssl_cert_file_coredns_and_besteffort_qos(kube: KubeClient, probe
 
 
 @pytest.mark.cluster
+@pytest.mark.level1
 def test_minio_s3_tls_and_buckets(kube: KubeClient, tmp_path) -> None:
     """S3 against MinIO over CA-verified TLS, with the buckets ods-ci expects.
 
@@ -276,6 +280,7 @@ def test_minio_s3_tls_and_buckets(kube: KubeClient, tmp_path) -> None:
 
 
 @pytest.mark.cluster
+@pytest.mark.level2
 def test_cluster_imagestreams_have_populated_status_and_labels(kube: KubeClient) -> None:
     """Workbench ImageStreams must carry a populated .status and notebook labels.
 
@@ -320,6 +325,7 @@ def test_cluster_imagestreams_have_populated_status_and_labels(kube: KubeClient)
 
 
 @pytest.mark.cluster
+@pytest.mark.level3
 def test_notebook_webhook_resolves_imagestream_on_server_dry_run(kube: KubeClient, probe_project: str) -> None:
     """The odh-notebook-controller webhook resolves ":tag" images and injects oauth-proxy.
 
@@ -365,6 +371,7 @@ def test_notebook_webhook_resolves_imagestream_on_server_dry_run(kube: KubeClien
 
 
 @pytest.mark.cluster
+@pytest.mark.level3
 def test_live_zero_pull_notebook_oauth_route_and_kubelet_events(kube: KubeClient, probe_project: str) -> None:
     """One live zero-pull Notebook: Route/TLSRoute, oauth-proxy login, kubelet events.
 
@@ -482,6 +489,7 @@ def test_live_zero_pull_notebook_oauth_route_and_kubelet_events(kube: KubeClient
 
 
 @pytest.mark.cluster
+@pytest.mark.level3
 def test_dspo_available_and_dspa_pipelinestore_mutated_on_dry_run(kube: KubeClient, probe_project: str) -> None:
     """DSPO must be Available and force-dspa-pipelinestore-database must mutate dry-runs.
 
@@ -528,6 +536,7 @@ def test_dspo_available_and_dspa_pipelinestore_mutated_on_dry_run(kube: KubeClie
 
 
 @pytest.mark.cluster
+@pytest.mark.level1
 def test_pipeline_route_and_service_policies_survive_update(kube: KubeClient, probe_project: str) -> None:
     """A synthetic DSPA-owned Route+Service survives UPDATE without losing its generated resources.
 
@@ -660,6 +669,7 @@ def test_pipeline_route_and_service_policies_survive_update(kube: KubeClient, pr
 
 
 @pytest.mark.cluster
+@pytest.mark.level3
 @pytest.mark.dspa
 def test_full_dspa_reconciliation_and_elyra_secret(kube: KubeClient, probe_project: str) -> None:
     """Optional full DSPA reconciliation: APIServerReady, Elyra secret, healthz route.

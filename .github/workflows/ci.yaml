@@ -1,0 +1,371 @@
+name: ci
+
+on:
+  pull_request:
+  # only main: a same-repo branch PR otherwise triggers this twice (push + pull_request). See #46
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 2 * * *' # at 02:00
+  workflow_dispatch:
+    inputs:
+      skip_e2e:
+        type: boolean
+        default: false
+        description: 'Run only static + cluster-gate (skip external E2E suites)'
+      force_e2e:
+        type: boolean
+        default: false
+        description: 'Run external E2E suites even if static or cluster-gate fails'
+      skip_dspa:
+        type: boolean
+        default: false
+        description: 'Skip full DSPA reconciliation (@pytest.mark.dspa) inside Level 3'
+
+# Cancels stale runs only for pull_request events; the run_id suffix keeps scheduled and
+# manually dispatched runs from ever colliding with (or cancelling) a push to main.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # https://docs.astral.sh/uv/guides/integration/github/#installation
+      # https://github.com/astral-sh/setup-uv
+      # Provisions the 3.14 interpreter pyproject.toml requires (for t-strings) and caches
+      # ~/.cache/uv keyed on uv.lock.
+      - name: Install uv
+        id: setup-uv
+        uses: ./.github/actions/setup-uv-rhoai-in-kind
+
+      - name: Install Python dependencies
+        uses: ./.github/actions/install-python-deps
+        with:
+          python-version: "${{ steps.setup-uv.outputs.python-version }}"
+          install-dev: 'true'
+
+      # Kyverno CLI for the offline policy-validation static checks.
+      - name: Download Kyverno CLI
+        run: |
+          set -Eeuxo pipefail
+          curl -fsSLO https://github.com/kyverno/kyverno/releases/download/v1.20.0/kyverno-cli_v1.20.0_linux_x86_64.tar.gz
+          tar -xzf kyverno-cli_v1.20.0_linux_x86_64.tar.gz kyverno
+          sudo install -m 0755 kyverno /usr/local/bin/kyverno
+          rm -f kyverno kyverno-cli_v1.20.0_linux_x86_64.tar.gz
+          kyverno version
+
+      - name: Run static preflight tests
+        run: uv run --no-sync --group dev pytest -m static -v
+        env:
+          UV_PYTHON: "${{ steps.setup-uv.outputs.python-version }}"
+          REDHAT_REGISTRY_PULL_SECRET: ${{ secrets.REDHAT_REGISTRY_PULL_SECRET }}
+          CI_REQUIRE_REDHAT_PULL_SECRET: "${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '1' || '0' }}"
+
+  cluster-gate:
+    runs-on: ubuntu-latest
+    needs: [static]
+    if: >-
+      !cancelled()
+      && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      && (needs.static.result == 'success' || inputs.force_e2e || github.event_name == 'schedule')
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # https://docs.astral.sh/uv/guides/integration/github/#installation
+      # https://github.com/astral-sh/setup-uv
+      - name: Install uv
+        id: setup-uv
+        uses: ./.github/actions/setup-uv-rhoai-in-kind
+
+      - name: Install Python dependencies
+        uses: ./.github/actions/install-python-deps
+        with:
+          python-version: "${{ steps.setup-uv.outputs.python-version }}"
+          install-dev: 'true'
+
+      # https://github.com/jiridanek/rhoai-in-kind/issues/10
+      # ERROR: very rarely, we end up with a full disk in mnt directory
+      - name: Print disk usage
+        uses: ./.github/actions/print-disk-usage
+
+      # ERROR: failed to create cluster: failed to pull image "docker.io/kindest/node:v1.34.11":
+      # command "docker pull ..." failed with error: exit status 1
+      # CAUTION: must match node_image in the kind-cluster action - a drifted pre-pull is
+      # silently a no-op (see the istio pre-pull's own history of this exact bug in the
+      # odh-tests workflow).
+      - name: Pre-pull the kind image
+        uses: ./.github/actions/pre-pull-kind-image
+
+      - name: Write RHOAI pull secret for Kind
+        uses: ./.github/actions/write-pull-secret
+        with:
+          pull-secret: ${{ secrets.REDHAT_REGISTRY_PULL_SECRET }}
+
+      - name: Kubernetes KinD Cluster
+        id: kind-cluster
+        # Pinned by digest - see the kind-cluster action for the full v1.34.11 rationale
+        # (v1.35+ kubelet dropped container names from Created/Started events, which breaks
+        # odh-dashboard's oauth-proxy detection).
+        uses: ./.github/actions/kind-cluster
+
+      # CAUTION: must match ISTIO_VERSION in components/deploy.py - it drifted to 1.25.1 in the
+      # odh-tests workflow while deploy.py had already moved to 1.26.2, silently making this
+      # pre-pull a no-op for the version istiod actually needs.
+      - name: Pre-pull istio inside kind cluster
+        uses: ./.github/actions/pre-pull-istio
+
+      - name: Deploy stuff into Kubernetes
+        uses: ./.github/actions/deploy-stuff
+        with:
+          workbench-branch: rhoai-2.25
+          python-version: "${{ steps.setup-uv.outputs.python-version }}"
+
+      # Same faked openshift oauth facade the odh-tests workflow serves on :8443; the
+      # --nginx-oauth-url default of tests/preflight/conftest.py points at it.
+      - name: Set up the faked openshift oauth facade
+        run: |
+          set -Eeuxo pipefail
+          pushd components/opendatahub-tests/nginx_certs
+          ./gen.sh
+          popd
+          nginx -c "${PWD}/components/opendatahub-tests/nginx.conf" &
+          while ! nc -z 127.0.0.1 8443; do sleep 1; done
+
+      # All levels always run (continue-on-error), so one failing level cannot hide the state of
+      # the others; the gate step below evaluates all outcomes and decides the job's verdict.
+      - name: "Level 1: Kind shim checks"
+        id: level1
+        continue-on-error: true
+        run: uv run --no-sync --group dev pytest -m level1 -v
+        env:
+          UV_PYTHON: "${{ steps.setup-uv.outputs.python-version }}"
+
+      - name: "Level 2: OpenShift simulation contract checks"
+        id: level2
+        continue-on-error: true
+        run: uv run --no-sync --group dev pytest -m level2 -v
+        env:
+          UV_PYTHON: "${{ steps.setup-uv.outputs.python-version }}"
+
+      - name: "Level 3a: RHOAI fast functional checks"
+        id: level3-fast
+        continue-on-error: true
+        run: uv run --no-sync --group dev pytest -m "level3 and not dspa" -v
+        env:
+          UV_PYTHON: "${{ steps.setup-uv.outputs.python-version }}"
+
+      - name: "Level 3b: RHOAI DSPA reconciliation and KFP v2 checks"
+        id: level3-dspa
+        if: ${{ !inputs.skip_dspa }}
+        continue-on-error: true
+        run: uv run --no-sync --group dev pytest -m "level3 and dspa" -v
+        env:
+          UV_PYTHON: "${{ steps.setup-uv.outputs.python-version }}"
+
+      - name: Evaluate 3-level cluster gate
+        shell: python3 {0}
+        env:
+          LEVEL1_OUTCOME: ${{ steps.level1.outcome }}
+          LEVEL2_OUTCOME: ${{ steps.level2.outcome }}
+          LEVEL3_FAST_OUTCOME: ${{ steps.level3-fast.outcome }}
+          LEVEL3_DSPA_OUTCOME: ${{ steps.level3-dspa.outcome }}
+          SKIP_DSPA: ${{ inputs.skip_dspa && 'true' || 'false' }}
+        run: |
+          import os
+          import sys
+
+          level1 = os.environ.get('LEVEL1_OUTCOME', '')
+          level2 = os.environ.get('LEVEL2_OUTCOME', '')
+          level3_fast = os.environ.get('LEVEL3_FAST_OUTCOME', '')
+          level3_dspa = os.environ.get('LEVEL3_DSPA_OUTCOME', '')
+          skip_dspa = os.environ.get('SKIP_DSPA', 'false') == 'true'
+
+          def badge(outcome):
+              icons = {'success': '✅', 'failure': '❌', 'cancelled': '🚫', 'skipped': '⏭️'}
+              return icons.get(outcome, '❔')
+
+          if skip_dspa:
+              level3_cell = f'{badge(level3_fast)} {level3_fast} + {badge(level3_dspa)} {level3_dspa} (skip_dspa)'
+          else:
+              level3_cell = f'{badge(level3_fast)} {level3_fast} + {badge(level3_dspa)} {level3_dspa}'
+
+          summary_lines = [
+              '### 3-level cluster gate',
+              '',
+              '| Level | Checks | Outcome |',
+              '| --- | --- | --- |',
+              f'| 1 | Kind shims | {badge(level1)} {level1} |',
+              f'| 2 | OpenShift simulation contract | {badge(level2)} {level2} |',
+              f'| 3 | RHOAI fast functional + DSPA | {level3_cell} |',
+              '',
+          ]
+          summary = '\n'.join(summary_lines)
+          print(summary)
+
+          step_summary = os.environ.get('GITHUB_STEP_SUMMARY')
+          if step_summary:
+              with open(step_summary, 'a', encoding='utf-8') as f:
+                  f.write(summary)
+                  f.write('\n')
+
+          gate_failed = (
+              level1 != 'success'
+              or level2 != 'success'
+              or level3_fast != 'success'
+              or (not skip_dspa and level3_dspa != 'success')
+              or level3_dspa == 'failure'
+          )
+          if gate_failed:
+              print('::error::Cluster gate failed - see the 3-level table above for the failing level(s).')
+              sys.exit(1)
+
+          print('Cluster gate passed: all required levels succeeded.')
+
+      - name: Collect logs
+        id: collect-logs
+        if: "!cancelled() && steps.kind-cluster.outcome == 'success'"
+        uses: ./.github/actions/collect-logs
+        with:
+          python-version: "${{ steps.setup-uv.outputs.python-version }}"
+
+      - name: Archive preflight cluster logs
+        uses: actions/upload-artifact@v7
+        if: "!cancelled() && steps.kind-cluster.outcome == 'success' && steps.collect-logs.outputs.debug_bundle_dir != ''"
+        with:
+          name: preflight-cluster-logs
+          path: ${{ steps.collect-logs.outputs.debug_bundle_dir }}
+
+  odh-tests:
+    needs: [static, cluster-gate]
+    if: >-
+      !cancelled()
+      && !inputs.skip_e2e
+      && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      && ((needs.static.result == 'success' && needs.cluster-gate.result == 'success') || inputs.force_e2e || github.event_name == 'schedule')
+    permissions:
+      # The top-level permissions: {} would otherwise cap this reusable workflow call at none -
+      # a called workflow can never elevate above its caller, so grant contents: read here.
+      contents: read
+    uses: ./.github/workflows/rhoai-in-kind-with-odh-tests-shiftleft.yaml
+    secrets: inherit
+
+  cypress:
+    needs: [static, cluster-gate]
+    if: >-
+      !cancelled()
+      && !inputs.skip_e2e
+      && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      && ((needs.static.result == 'success' && needs.cluster-gate.result == 'success') || inputs.force_e2e || github.event_name == 'schedule')
+    permissions:
+      # The top-level permissions: {} would otherwise cap this reusable workflow call at none -
+      # a called workflow can never elevate above its caller, so grant contents: read here.
+      contents: read
+    uses: ./.github/workflows/rhoai-in-kind-with-cypress.yaml
+    secrets: inherit
+
+  ods-ci:
+    needs: [static, cluster-gate]
+    if: >-
+      !cancelled()
+      && !inputs.skip_e2e
+      && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      && ((needs.static.result == 'success' && needs.cluster-gate.result == 'success') || inputs.force_e2e || github.event_name == 'schedule')
+    permissions:
+      # The top-level permissions: {} would otherwise cap this reusable workflow call at none -
+      # a called workflow can never elevate above its caller, so grant contents: read here.
+      contents: read
+    uses: ./.github/workflows/rhoai-in-kind-with-ods-ci.yaml
+    secrets: inherit
+
+  ci-summary:
+    runs-on: ubuntu-latest
+    needs: [static, cluster-gate, odh-tests, cypress, ods-ci]
+    # !cancelled(): record the verdict on success/failure, but never boot a runner on a cancelled run.
+    if: ${{ !cancelled() }}
+    permissions: {}
+
+    steps:
+      - name: Summarize the CI run and enforce the overall verdict
+        shell: python3 {0}
+        env:
+          STATIC_RESULT: ${{ needs.static.result }}
+          GATE_RESULT: ${{ needs.cluster-gate.result }}
+          ODH_TESTS_RESULT: ${{ needs.odh-tests.result }}
+          CYPRESS_RESULT: ${{ needs.cypress.result }}
+          ODS_CI_RESULT: ${{ needs.ods-ci.result }}
+          EVENT_NAME: ${{ github.event_name }}
+          IS_FORK_PR: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'true' || 'false' }}
+          SKIP_E2E: ${{ inputs.skip_e2e && 'true' || 'false' }}
+        run: |
+          import os
+          import sys
+
+          static_result = os.environ.get('STATIC_RESULT', '')
+          gate_result = os.environ.get('GATE_RESULT', '')
+          odh_tests_result = os.environ.get('ODH_TESTS_RESULT', '')
+          cypress_result = os.environ.get('CYPRESS_RESULT', '')
+          ods_ci_result = os.environ.get('ODS_CI_RESULT', '')
+          event_name = os.environ.get('EVENT_NAME', '')
+          is_fork_pr = os.environ.get('IS_FORK_PR', 'false') == 'true'
+          skip_e2e = os.environ.get('SKIP_E2E', 'false') == 'true'
+
+          stages = [
+              ('Static preflight checks', static_result),
+              ('3-level cluster gate', gate_result),
+              ('ODH workbench tests', odh_tests_result),
+              ('Cypress E2E', cypress_result),
+              ('ODS-CI E2E', ods_ci_result),
+          ]
+
+          def badge(outcome):
+              icons = {'success': '✅', 'failure': '❌', 'cancelled': '🚫', 'skipped': '⏭️'}
+              return icons.get(outcome, '❔')
+
+          lines = [f'### CI summary ({event_name})', '', '| Stage | Result |', '| --- | --- |']
+          lines += [f'| {label} | {badge(result)} {result} |' for label, result in stages]
+          lines.append('')
+          if is_fork_pr:
+              lines.append('Fork PR: secret-dependent cluster stages (cluster-gate and the external E2E suites) are skipped; only static checks run.')
+          if skip_e2e:
+              lines.append('skip_e2e: the external E2E suites were skipped by request.')
+          summary = '\n'.join(lines)
+          print(summary)
+
+          step_summary = os.environ.get('GITHUB_STEP_SUMMARY')
+          if step_summary:
+              with open(step_summary, 'a', encoding='utf-8') as f:
+                  f.write(summary)
+                  f.write('\n')
+
+          # Compute the required stage set once so a failed required stage is never listed twice.
+          required = {'Static preflight checks'}
+          if not is_fork_pr:
+              # Secret-dependent cluster stages never start on fork PRs, so 'skipped' is their
+              # expected result here; anything that actually ran is covered by the checks below.
+              required.add('3-level cluster gate')
+              if not skip_e2e:
+                  required.update({'ODH workbench tests', 'Cypress E2E', 'ODS-CI E2E'})
+
+          failures = [
+              f'{label}: {result}'
+              for label, result in stages
+              if (label in required and result != 'success') or result in ('failure', 'cancelled')
+          ]
+
+          if failures:
+              print('::error::CI failed - ' + '; '.join(failures))
+              sys.exit(1)
+
+          print('CI passed: all required stages succeeded.')

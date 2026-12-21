@@ -15,11 +15,14 @@ ods-ci/Cypress/oauth-server user inventories.
 from __future__ import annotations
 
 import ast
+import json
+import os
 import re
 import shlex
 import socket
 import ssl
 import subprocess
+import sys
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -532,3 +535,242 @@ def test_argocd_applications_scope_refreshes_with_manifest_generate_paths(repo_r
             + " manifest-generate-paths tree: paths that miss the source make ArgoCD skip"
             + " re-renders the kustomize build depends on (issue #141)"
         )
+
+
+# ----------------------------------------------------------------------------- CI pipeline ---
+
+
+@pytest.mark.static
+def test_e2e_workflows_are_gated_behind_ci_pipeline(repo_root: Path) -> None:
+    """S4: the external E2E workflows must only ever be started through ci.yaml.
+
+    Downstream consumers: odh-tests, Cypress, and ods-ci each deploy a full kind cluster,
+    22+ runners per run across their matrices; a pull_request/push/schedule trigger on any
+    of them would let a broken PR bypass ci.yaml's static checks and the 3-level cluster
+    gate entirely (issue #46). They may only be started via workflow_call from ci.yaml or
+    a manual workflow_dispatch.
+    """
+    workflows = _workflows(repo_root)
+    assert not (repo_root / ".github/workflows/preflight.yaml").exists(), (
+        "preflight.yaml is replaced by ci.yaml, which owns the pull_request/push/schedule"
+        + " triggers and gates every external E2E suite behind static and cluster-gate"
+    )
+    assert "preflight.yaml" not in workflows, "preflight.yaml must be gone - ci.yaml is the only entry point"
+    assert "ci.yaml" in workflows, "the top-level ci.yaml orchestrator workflow must exist"
+
+    for name in (
+        "rhoai-in-kind-with-ods-ci.yaml",
+        "rhoai-in-kind-with-cypress.yaml",
+        "rhoai-in-kind-with-odh-tests-shiftleft.yaml",
+    ):
+        assert name in workflows, f"{name} must stay in .github/workflows/"
+        triggers = _workflow_triggers(workflows[name])
+        assert set(triggers) == {"workflow_call", "workflow_dispatch"}, (
+            f"{name} must trigger only on workflow_call and workflow_dispatch; a pull_request,"
+            + " push or schedule trigger would bypass ci.yaml's static checks and cluster-gate"
+            + " and spawn 22+ runners straight from a broken PR (issue #46)"
+        )
+        for event in ("workflow_call", "workflow_dispatch"):
+            inputs = triggers[event].get("inputs") or {}
+            for input_name in ("test_repo", "test_ref", "test_case_filter"):
+                assert input_name in inputs, (
+                    f"{name} {event}.inputs must expose {input_name}; ci.yaml's reusable calls"
+                    + " and manual dispatches both select what to run through it"
+                )
+
+    ci = workflows["ci.yaml"]
+    assert ci["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}", (
+        "ci.yaml concurrency.cancel-in-progress must cancel only pull_request runs; scheduled"
+        + " and manually dispatched runs must never collide with (or cancel) a push to main"
+    )
+
+    jobs = ci["jobs"]
+    for job_id in ("static", "cluster-gate", "odh-tests", "cypress", "ods-ci", "ci-summary"):
+        assert job_id in jobs, f"ci.yaml must define the {job_id} job"
+
+    cluster_gate_steps = jobs["cluster-gate"]["steps"]
+    step_index_by_id = {step.get("id"): index for index, step in enumerate(cluster_gate_steps)}
+    gate_eval_index = next(
+        index
+        for index, step in enumerate(cluster_gate_steps)
+        if step.get("name") == "Evaluate 3-level cluster gate"
+    )
+    for step_id in ("level1", "level2", "level3-fast", "level3-dspa"):
+        assert step_id in step_index_by_id, f"cluster-gate must run the {step_id} pytest level"
+        assert cluster_gate_steps[step_index_by_id[step_id]].get("continue-on-error") is True, (
+            f"cluster-gate's {step_id} step must set continue-on-error: true; all levels always"
+            + " run so one failing level cannot hide the state of the others"
+        )
+        assert step_index_by_id[step_id] < gate_eval_index, (
+            f"cluster-gate's {step_id} step must run before the gate outcome is evaluated"
+        )
+
+    for job_id in ("odh-tests", "cypress", "ods-ci"):
+        job = jobs[job_id]
+        assert "cluster-gate" in job["needs"], f"ci.yaml's {job_id} job must depend on cluster-gate"
+        assert job["permissions"] == {"contents": "read"}, (
+            f"ci.yaml's {job_id} job must grant contents: read; the top-level permissions: {{}}"
+            + " would otherwise cap this reusable workflow call at none"
+        )
+        if_expression = job["if"]
+        assert "!cancelled()" in if_expression, f"{job_id} must guard its if with !cancelled()"
+        assert "!inputs.skip_e2e" in if_expression, f"{job_id} must guard its if with !inputs.skip_e2e"
+        assert "github.event.pull_request.head.repo.full_name == github.repository" in if_expression, (
+            f"{job_id} must skip fork PRs in its if expression (fork PRs get no secrets)"
+        )
+        gate_expression = (
+            "(needs.static.result == 'success' && needs.cluster-gate.result == 'success')"
+            + " || inputs.force_e2e || github.event_name == 'schedule'"
+        )
+        assert gate_expression in if_expression, (
+            f"{job_id} must only run its E2E suite when static and cluster-gate succeeded,"
+            + " or when force_e2e/schedule explicitly overrides the gate"
+        )
+
+
+def _run_matrix_resolver(script: str, github_output: Path, test_case_filter: str) -> subprocess.CompletedProcess:
+    """Runs a resolve-matrix step body with GITHUB_OUTPUT pointing at a fresh temp file."""
+    github_output.unlink(missing_ok=True)
+    env = {**os.environ, "GITHUB_OUTPUT": str(github_output), "TEST_CASE_FILTER": test_case_filter}
+    return subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env, check=False)
+
+
+def _matrix_from_github_output(github_output: Path) -> dict:
+    """Parses the single matrix=<json> line a resolve-matrix step appends to GITHUB_OUTPUT."""
+    matrix_lines = [
+        line for line in github_output.read_text(encoding="utf-8").splitlines() if line.startswith("matrix=")
+    ]
+    assert len(matrix_lines) == 1, f"expected exactly one matrix= line in {github_output}, got {matrix_lines}"
+    return json.loads(matrix_lines[0][len("matrix="):])
+
+
+@pytest.mark.static
+def test_e2e_resolve_matrix_filtering(repo_root: Path, tmp_path: Path) -> None:
+    """S4: the resolve-matrix steps must filter loudly and never emit a wrong matrix.
+
+    Downstream consumers: ci.yaml's reusable calls and manual workflow_dispatches pass
+    test_case_filter to the ods-ci and Cypress resolve-matrix jobs; a filter token matching
+    zero entries must fail the job with a ::error:: annotation instead of silently expanding
+    to an empty (or full) matrix, and a typo in one token of a comma-separated list must be
+    caught too, not silently dropped.
+    """
+    workflows = _workflows(repo_root)
+    ods_ci_script = workflows["rhoai-in-kind-with-ods-ci.yaml"]["jobs"]["resolve-matrix"]["steps"][0]["run"]
+    cypress_script = workflows["rhoai-in-kind-with-cypress.yaml"]["jobs"]["resolve-matrix"]["steps"][0]["run"]
+    github_output = tmp_path / "github-output.txt"
+
+    proc = _run_matrix_resolver(ods_ci_script, github_output, "")
+    assert proc.returncode == 0, f"empty ods-ci filter must select every entry: {proc.stderr}"
+    assert len(_matrix_from_github_output(github_output)["include"]) == 16
+
+    proc = _run_matrix_resolver(ods_ci_script, github_output, "elyra")
+    assert proc.returncode == 0, f"ods-ci filter 'elyra' must succeed: {proc.stderr}"
+    assert len(_matrix_from_github_output(github_output)["include"]) == 2
+
+    proc = _run_matrix_resolver(ods_ci_script, github_output, "[sanity]")
+    assert proc.returncode == 0, f"ods-ci filter '[sanity]' must succeed: {proc.stderr}"
+    elyra_sanity = _matrix_from_github_output(github_output)["include"]
+    assert len(elyra_sanity) == 1
+    assert elyra_sanity[0]["artifact_suffix"] == "sanity"
+
+    proc = _run_matrix_resolver(ods_ci_script, github_output, "minimal-vscode, nonexistent-spec")
+    assert proc.returncode != 0, "an ods-ci filter token matching 0 entries must fail resolve-matrix"
+    assert "::error::" in proc.stdout, "the failure must surface a ::error:: workflow annotation"
+
+    proc = _run_matrix_resolver(cypress_script, github_output, "")
+    assert proc.returncode == 0, f"empty cypress filter must select every spec: {proc.stderr}"
+    cypress_matrix = _matrix_from_github_output(github_output)
+    assert len(cypress_matrix["test_case"]) == 6
+    assert cypress_matrix["workbench_branch"] == ["rhoai-2.25"]
+
+    proc = _run_matrix_resolver(cypress_script, github_output, "Creation")
+    assert proc.returncode == 0, f"cypress filter 'Creation' must succeed: {proc.stderr}"
+    expected_spec = ["**/workbenches/testWorkbenchCreation.cy.ts"]
+    assert _matrix_from_github_output(github_output)["test_case"] == expected_spec
+
+    proc = _run_matrix_resolver(cypress_script, github_output, "nonexistent")
+    assert proc.returncode != 0, "a cypress filter token matching 0 entries must fail resolve-matrix"
+    assert "::error::" in proc.stdout, "the failure must surface a ::error:: workflow annotation"
+
+
+def _pytest_marks(decorator_list: list[ast.expr]) -> set[str]:
+    """Collects the @pytest.mark.<name> names used by a function's decorator list."""
+    marks: set[str] = set()
+    for decorator in decorator_list:
+        node: ast.expr = decorator.func if isinstance(decorator, ast.Call) else decorator
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Attribute)
+            and isinstance(node.value.value, ast.Name)
+            and node.value.value.id == "pytest"
+            and node.value.attr == "mark"
+        ):
+            marks.add(node.attr)
+    return marks
+
+
+@pytest.mark.static
+def test_every_cluster_test_belongs_to_one_gate_level(repo_root: Path) -> None:
+    """S4: every @pytest.mark.cluster test must carry exactly one level marker.
+
+    Downstream consumers: ci.yaml's cluster-gate job runs the cluster suite through the
+    `-m level1`, `-m level2`, `-m "level3 and not dspa"` and `-m "level3 and dspa"` pytest
+    selections; a @pytest.mark.cluster test without exactly one of
+    @pytest.mark.level1/level2/level3 is selected by none of them and silently never runs,
+    orphaning it outside cluster-gate. DSPA tests are pinned to level3 for the same reason.
+    """
+    cluster_files = sorted((repo_root / "tests").rglob("test_*.py"))
+    assert cluster_files, "the test suite must keep its test_*.py files under tests/"
+    checked = 0
+    for path in cluster_files:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.name.startswith("test_"):
+                continue
+            marks = _pytest_marks(node.decorator_list)
+            if "cluster" not in marks:
+                continue
+            checked += 1
+            gate_levels = marks & {"level1", "level2", "level3"}
+            assert len(gate_levels) == 1, (
+                f"{path.name}:{node.lineno} {node.name} is @pytest.mark.cluster but carries gate"
+                + f" levels {sorted(gate_levels)}; it must carry exactly one of"
+                + " @pytest.mark.level1/level2/level3 or cluster-gate's -m selections never run it"
+            )
+            if "dspa" in marks:
+                assert "cluster" in marks and "level3" in marks, (
+                    f"{path.name}:{node.lineno} {node.name} is @pytest.mark.dspa but is not"
+                    + " @pytest.mark.cluster+level3; ci.yaml's \"-m 'level3 and dspa'\" selection"
+                    + " would silently skip it"
+                )
+    assert checked, "no @pytest.mark.cluster tests found anywhere under tests/"
+
+
+@pytest.mark.static
+def test_kyverno_cli_version_matches_deployed_kyverno(repo_root: Path) -> None:
+    """S4: ci.yaml's kyverno CLI download must match the deployed Kyverno version.
+
+    Downstream consumers: ci.yaml's static job runs the offline `kyverno apply` validation
+    of the components/02-kyverno policies against the exact manifests the kind cluster
+    deploys; when the CLI drifts behind the deployed Kyverno (PR #138), the offline policy
+    results silently stop matching what admission actually enforces.
+    """
+    ci_text = _read(repo_root, ".github/workflows/ci.yaml")
+    kustomization_text = _read(repo_root, "components/02-kyverno/kustomization.yaml")
+
+    cli_versions = re.findall(r"kyverno-cli_v([\w.\-]+)_linux", ci_text)
+    assert cli_versions, "ci.yaml must download the kyverno CLI (kyverno-cli_v<ver>_linux_x86_64.tar.gz)"
+    deployed_versions = re.findall(r"kyverno/releases/download/v([\w.\-]+)/install\.yaml", kustomization_text)
+    assert deployed_versions, (
+        "components/02-kyverno/kustomization.yaml must install Kyverno from"
+        + " kyverno/releases/download/v<ver>/install.yaml"
+    )
+    assert len(set(cli_versions)) == 1 and len(set(deployed_versions)) == 1, (
+        f"expected one kyverno CLI version and one deployed Kyverno version, got CLI {cli_versions}"
+        + f" and deployed {deployed_versions}"
+    )
+    assert cli_versions[0] == deployed_versions[0], (
+        f"ci.yaml downloads kyverno-cli_v{cli_versions[0]} but components/02-kyverno deploys"
+        + f" v{deployed_versions[0]}; the offline `kyverno apply` checks drift behind the deployed"
+        + " Kyverno version (PR #138)"
+    )

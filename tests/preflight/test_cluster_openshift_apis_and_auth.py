@@ -86,6 +86,7 @@ def _condition_true(document: dict, condition_type: str) -> bool:
 
 
 @pytest.mark.cluster
+@pytest.mark.level2
 def test_openshift_apiservices_available(kube: KubeClient) -> None:
     """APIServices v1.user.openshift.io and v1.project.openshift.io must be Available.
 
@@ -102,6 +103,7 @@ def test_openshift_apiservices_available(kube: KubeClient) -> None:
 
 
 @pytest.mark.cluster
+@pytest.mark.level2
 def test_users_tilde_returns_dynamic_identity_and_supports_table(kube: KubeClient) -> None:
     """/apis/user.openshift.io/v1/users/~ must reflect the requesting ServiceAccount.
 
@@ -135,6 +137,7 @@ def test_users_tilde_returns_dynamic_identity_and_supports_table(kube: KubeClien
 
 
 @pytest.mark.cluster
+@pytest.mark.level2
 def test_groups_endpoint_contract(kube: KubeClient) -> None:
     """Groups list/get contract for the Dashboard's admin-group resolution.
 
@@ -153,6 +156,7 @@ def test_groups_endpoint_contract(kube: KubeClient) -> None:
 
 
 @pytest.mark.cluster
+@pytest.mark.level2
 def test_projectrequests_and_projects_lifecycle_with_impersonation(kube: KubeClient) -> None:
     """Project creation via projectrequests, RBAC check, and Project deletion.
 
@@ -203,6 +207,7 @@ def test_projectrequests_and_projects_lifecycle_with_impersonation(kube: KubeCli
 
 
 @pytest.mark.cluster
+@pytest.mark.level1
 def test_required_crds_established(kube: KubeClient) -> None:
     """Every fake and third-party CRD the deployment depends on must be Established.
 
@@ -234,6 +239,7 @@ def test_required_crds_established(kube: KubeClient) -> None:
 
 
 @pytest.mark.cluster
+@pytest.mark.level3
 def test_dsc_dsci_csv_and_dashboard_cr_status_populated(kube: KubeClient) -> None:
     """Fake platform CRs must carry a populated .status like a real rhods-operator would.
 
@@ -258,6 +264,7 @@ def test_dsc_dsci_csv_and_dashboard_cr_status_populated(kube: KubeClient) -> Non
 
 
 @pytest.mark.cluster
+@pytest.mark.level3
 def test_default_storageclass_and_spawn_rbac(kube: KubeClient) -> None:
     """Exactly one default StorageClass plus the Dashboard spawn-time RBAC prerequisites.
 
@@ -299,6 +306,7 @@ def test_default_storageclass_and_spawn_rbac(kube: KubeClient) -> None:
 
 
 @pytest.mark.cluster
+@pytest.mark.level1
 def test_oauth_server_login_page_tls_and_dom_contract(kube: KubeClient) -> None:
     """The oauth-server login page must serve the exact DOM ods-ci and Cypress expect.
 
@@ -327,6 +335,7 @@ def test_oauth_server_login_page_tls_and_dom_contract(kube: KubeClient) -> None:
 
 
 @pytest.mark.cluster
+@pytest.mark.level3
 def test_dashboard_oauth_cookie_jar_and_bff_endpoints(kube: KubeClient) -> None:
     """Drive the real OAuth authorization-code flow against the Dashboard's oauth-proxy.
 
@@ -375,6 +384,7 @@ def test_dashboard_oauth_cookie_jar_and_bff_endpoints(kube: KubeClient) -> None:
 
 
 @pytest.mark.cluster
+@pytest.mark.level2
 def test_nginx_8443_oc_login_discovery_and_pkce_flow(kube: KubeClient, nginx_oauth_url: str) -> None:
     """The nginx :8443 facade must satisfy "oc login --web"-style PKCE discovery.
 

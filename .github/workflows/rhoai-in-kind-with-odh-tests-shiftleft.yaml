@@ -1,20 +1,42 @@
 name: odh-tests
 
+# This workflow is started only via workflow_call (from the top-level ci.yaml orchestrator,
+# which owns the pull_request/push/schedule triggers) or manual workflow_dispatch. See #46.
 on:
-  pull_request:
-  # only main: a same-repo branch PR otherwise triggers this twice (push + pull_request). See #46
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      test_repo:
+        description: 'opendatahub-tests repo to check out (owner/name)'
+        type: string
+        required: false
+        default: 'opendatahub-io/opendatahub-tests'
+      test_ref:
+        description: 'opendatahub-tests branch/tag/SHA to check out'
+        type: string
+        required: false
+        default: '94670b336c632ac2c0022b347444b687d9384327'
+      test_case_filter:
+        description: 'Optional pytest -k expression to filter tests/workbenches (empty = run all)'
+        type: string
+        required: false
+        default: ''
+    secrets:
+      REDHAT_REGISTRY_PULL_SECRET:
+        required: true
   workflow_dispatch:
     inputs:
       test_repo:
         description: 'opendatahub-tests repo to check out (owner/name)'
+        type: string
         default: 'opendatahub-io/opendatahub-tests'
       test_ref:
         description: 'opendatahub-tests branch/tag/SHA to check out'
+        type: string
         default: '94670b336c632ac2c0022b347444b687d9384327'
-  schedule:
-    - cron: '0 2 * * *' # at 02:00
+      test_case_filter:
+        description: 'Optional pytest -k expression to filter tests/workbenches (empty = run all)'
+        type: string
+        default: ''
 
 permissions: {}
 
@@ -129,12 +151,17 @@ jobs:
           # https://github.com/opendatahub-io/opendatahub-tests/blob/41e0d6fd4be365a083a3747a7037f70a3540b4e3/tests/workbenches/conftest.py#L44
           # deselect: test_oauth_container_resource_customization asserts the oauth sidecar CPU
           # request, but our remove-cpu-memory-requests Kyverno policy strips it here. See #48
-          uv run pytest tests/workbenches --deselect tests/workbenches/notebook-controller/test_spawning.py::TestNotebook::test_oauth_container_resource_customization
+          extra_pytest_args=()
+          if [[ -n "${TEST_CASE_FILTER}" ]]; then
+            extra_pytest_args+=(-k "${TEST_CASE_FILTER}")
+          fi
+          uv run pytest tests/workbenches --deselect tests/workbenches/notebook-controller/test_spawning.py::TestNotebook::test_oauth_container_resource_customization "${extra_pytest_args[@]}"
         working-directory: opendatahub-tests
         env:
           # https://github.com/jiridanek/rhoai-in-kind/issues/20
           OC_BINARY_PATH: /usr/local/bin/oc
           UV_PYTHON: "${{ steps.setup-uv-odh-tests.outputs.python-version }}"
+          TEST_CASE_FILTER: ${{ inputs.test_case_filter }}
 
       - name: Collect logs
         id: collect-logs
