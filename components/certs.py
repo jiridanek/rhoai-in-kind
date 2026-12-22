@@ -1,17 +1,11 @@
 #!/usr/bin/env python3
-import datetime
 import pathlib
+import shlex
 import textwrap
 import os
 import platform
 import subprocess
 import sys
-from pathlib import Path
-
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.x509.oid import NameOID
 
 
 def self_signed_issuer():
@@ -31,67 +25,30 @@ def self_signed_issuer():
     pathlib.Path("self-signed-issuer.yaml").write_text(request)
     sh("kubectl apply -f self-signed-issuer.yaml")
 
-def write_ca_keypair(key_path: Path, cert_path: Path) -> None:
-    """Writes the self-signed rhoai-in-kind CA keypair using cryptography.x509.
+def write_ca_keypair(key_path: pathlib.Path, cert_path: pathlib.Path) -> None:
+    """Writes the self-signed kind CA keypair via the `openssl req -x509` shell-out.
 
-    Replaces the old `openssl req -x509` shell-out (issue #94): every extension is set
-    explicitly in code here, so the generated CA no longer depends on which openssl
-    flavor and version happens to be on PATH - macOS LibreSSL omits BasicConstraints/
-    keyUsage/SKI from `req -x509` unless asked, which made cert-manager's CA Issuer
-    reject my-cluster-ca-secret with "signing certificate is not a CA", and a CA
-    without keyUsage (keyCertSign) makes Python 3.13+ ssl.create_default_context() -
-    which enables VERIFY_X509_STRICT - reject certificates signed by it with "CA cert
-    does not include key usage extension".
-
-    The CA deliberately carries no subjectAltName (resolving the old "todo: remove dns
-    name from cacert?"): *.apps.127.0.0.1.sslip.io belongs on the leaf certificates
-    cert-manager issues from this CA (sslip-certificate.yaml), and a trust anchor's own
-    name is never hostname-verified.
+    Extracted from ca_issuer() (which passes ca.key/ca.crt in the repo root) so the static
+    test suite can run this exact command and examine the certificate it generates.
     """
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "rhoai-in-kind-ca")])
-    now = datetime.datetime.now(datetime.timezone.utc)
-    certificate = (
-        x509.CertificateBuilder()
-        .subject_name(subject)
-        .issuer_name(issuer)
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        # 5 minutes of backdate: cert-manager's CA Issuer rejects a CA whose notBefore is
-        # even seconds in the future, so tolerate a little clock skew.
-        .not_valid_before(now - datetime.timedelta(minutes=5))
-        # Matches the openssl `-days 3650` this replaces: the CA must outlive any
-        # disposable kind cluster.
-        .not_valid_after(now + datetime.timedelta(days=3650))
-        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
-        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
-        .add_extension(
-            x509.KeyUsage(
-                digital_signature=True,
-                content_commitment=False,
-                key_encipherment=False,
-                data_encipherment=False,
-                key_agreement=False,
-                key_cert_sign=True,
-                crl_sign=True,
-                encipher_only=False,
-                decipher_only=False,
-            ),
-            critical=True,
-        )
-        .sign(key, hashes.SHA256())
+    # todo: remove dns name from cacert?
+    # Issue #94: macOS /usr/bin/openssl (LibreSSL) omits BasicConstraints (CA:TRUE), keyUsage,
+    # and subjectKeyIdentifier from `req -x509` unless explicitly configured, which makes
+    # cert-manager's CA Issuer reject my-cluster-ca-secret with "signing certificate is not a CA".
+    # Even on Linux, where OpenSSL 3+/4+ adds BasicConstraints and SKI by default (though not
+    # keyUsage), omitting keyUsage (keyCertSign) makes Python 3.13+ ssl.create_default_context() -
+    # which enables VERIFY_X509_STRICT - reject certificates signed by ca.crt with
+    # "CA cert does not include key usage extension". Hence the explicit basicConstraints,
+    # keyUsage, and subjectKeyIdentifier -addext flags below.
+    sh(
+        "openssl req -x509 -new -nodes -keyout " + shlex.quote(str(key_path))
+        + " -sha256 -days 3650 -out " + shlex.quote(str(cert_path))
+        + " -subj '/CN=My Cluster CA'"
+        + " -addext 'basicConstraints = critical, CA:TRUE'"
+        + " -addext 'keyUsage = critical, keyCertSign, cRLSign'"
+        + " -addext 'subjectKeyIdentifier = hash'"
+        + " -addext 'subjectAltName = DNS:*.apps.127.0.0.1.sslip.io'"
     )
-    key_path.write_bytes(
-        key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        )
-    )
-    # The CA key is a credential: write_bytes() keeps an existing file's mode (left
-    # over from a previous run) or applies the umask default, so normalize to 0600.
-    os.chmod(key_path, 0o600)
-    cert_path.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
 
 def ca_issuer():
     """
@@ -122,14 +79,8 @@ def ca_issuer():
     # Error from server (InternalError): error when creating "my-cluster-ca-issuer.yaml": Internal error occurred: failed calling webhook "webhook.cert-manager.io": failed to call webhook: Post "https://cert-manager-webhook.cert-manager.svc:443/validate?timeout=30s": dial tcp 10.96.78.75:443: connect: connection refused
     sh("timeout 30s bash -c 'while ! kubectl apply -f my-cluster-ca-issuer.yaml; do sleep 1; done'")
 
-    # Issue #94: macOS /usr/bin/openssl (LibreSSL) omits BasicConstraints (CA:TRUE), keyUsage,
-    # and subjectKeyIdentifier from `req -x509` unless explicitly configured, which makes
-    # cert-manager's CA Issuer reject my-cluster-ca-secret with "signing certificate is not a CA".
-    # Even on Linux, where OpenSSL 3+/4+ adds BasicConstraints and SKI by default (though not
-    # keyUsage), omitting keyUsage (keyCertSign) makes Python 3.13+ ssl.create_default_context() -
-    # which enables VERIFY_X509_STRICT - reject certificates signed by ca.crt with
-    # "CA cert does not include key usage extension". write_ca_keypair() pins all of
-    # those extensions in code, so the CA is the same on every platform.
+    # The explicit -addext flags (and the issue #94 LibreSSL/OpenSSL history behind them)
+    # live with the command itself, inside write_ca_keypair().
     write_ca_keypair(pathlib.Path("ca.key"), pathlib.Path("ca.crt"))
     sh("kubectl create secret tls my-cluster-ca-secret --cert=ca.crt --key=ca.key --namespace=cert-manager --dry-run=client -o yaml | kubectl apply -f -")
 

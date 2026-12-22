@@ -165,9 +165,10 @@ def test_ca_issuer_creates_strictly_valid_ca_certificate(tmp_path: Path) -> None
     through the sslip.io TLSRoute in components/06-gateway.yaml. Issue #94: macOS LibreSSL
     omits BasicConstraints from `openssl req -x509` unless configured, which broke the
     DSPO -> MinIO TLS chain in issue #89: Go 1.24+ crypto/x509 and Python 3.13+ ssl
-    VERIFY_X509_STRICT reject CAs without CA:TRUE. certs.py therefore builds the CA in
-    process with write_ca_keypair() (every extension pinned in code), so this test calls
-    that exact function instead of AST-scraping an openssl command out of the module.
+    VERIFY_X509_STRICT reject CAs without CA:TRUE. certs.py therefore passes the explicit
+    -addext flags to openssl inside write_ca_keypair(), so this test runs that exact
+    command and examines the certificate it generates - instead of AST-scraping the
+    command string out of the module.
     """
     ca_key = tmp_path / "ca.key"
     ca_crt = tmp_path / "ca.crt"
