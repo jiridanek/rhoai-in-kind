@@ -349,6 +349,18 @@ def _test_variables_usernames(test_variables: dict) -> set[str]:
     return usernames
 
 
+def _is_create_users_gha_step(context_expr: ast.expr) -> bool:
+    """True for `gha_log_group("Create users")` - deploy.py's ServiceAccount-creation step."""
+    return (
+        isinstance(context_expr, ast.Call)
+        and isinstance(context_expr.func, ast.Name)
+        and context_expr.func.id == "gha_log_group"
+        and bool(context_expr.args)
+        and isinstance(context_expr.args[0], ast.Constant)
+        and context_expr.args[0].value == "Create users"
+    )
+
+
 @pytest.mark.static
 def test_users_and_idps_consistent_across_test_suites(repo_root: Path) -> None:
     """S4: every ods-ci/Cypress test user must exist as an oauth-server ServiceAccount.
@@ -360,20 +372,32 @@ def test_users_and_idps_consistent_across_test_suites(repo_root: Path) -> None:
     login form for a ServiceAccount token of exactly these users (handleToken -> CreateToken).
     deploy.py's "Create users" step creates exactly components.config.TEST_USERS - the
     single source of truth this test imports - so slicing the user list back out of
-    deploy.py's source would just test copy-paste, not the deployment.
+    deploy.py's source would just test copy-paste, not the deployment. The step is
+    checked via AST: its ServiceAccount-creation for loop must iterate config.TEST_USERS.
     """
     test_variables = yaml.safe_load(_read(repo_root, "components/ods-ci/test-variables.yml"))
     expected = _test_variables_usernames(test_variables)
     expected |= {"adminuser", "contributor-username", "htpasswd-cluster-admin-user"}
 
     deploy_py = _read(repo_root, "components/deploy.py")
-    create_users_start = deploy_py.find('gha_log_group("Create users")')
-    assert create_users_start != -1, 'deploy.py must keep its "Create users" gha_log_group step'
-    create_users_step = deploy_py[create_users_start:]
-    assert "config.TEST_USERS" in create_users_step, (
-        "deploy.py's \"Create users\" step must keep creating its ServiceAccounts from"
-        + " config.TEST_USERS; components/config.py is the SSOT, and a hardcoded list in"
-        + " deploy.py would drift from the test suites again"
+    # AST, not substring: a comment or unrelated later reference to config.TEST_USERS must
+    # not satisfy this check - the actual ServiceAccount-creation loop must iterate the SSOT.
+    iterables = [
+        stmt.iter
+        for node in ast.walk(ast.parse(deploy_py))
+        if isinstance(node, ast.With)
+        for item in node.items
+        if _is_create_users_gha_step(item.context_expr)
+        for stmt in node.body
+        if isinstance(stmt, ast.For)
+    ]
+    assert len(iterables) == 1, 'deploy.py must keep exactly one for loop in its "Create users" step'
+    iterable = iterables[0]
+    assert (isinstance(iterable, ast.Attribute) and isinstance(iterable.value, ast.Name)
+            and iterable.value.id == "config" and iterable.attr == "TEST_USERS"), (
+        "deploy.py's \"Create users\" loop must iterate config.TEST_USERS;"
+        + " components/config.py is the SSOT, and a hardcoded list in deploy.py"
+        + " would drift from the test suites again"
     )
     created_users = list(TEST_USERS)
     assert created_users, "components/config.py must keep a non-empty TEST_USERS"
