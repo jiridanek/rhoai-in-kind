@@ -225,7 +225,7 @@ def collect_kubernetes_resources(output_dir="ci-debug-bundle"):
             file_path = output_root / artifact_relpath(resource)
             file_path.parent.mkdir(parents=True, exist_ok=True)
             file_path.write_text(output)
-        except SyntaxError | TypeError | ValueError:
+        except (SyntaxError, TypeError, ValueError):
             raise
         except Exception as e:
             print(f"    An unexpected error occurred collecting {resource}: {e}", file=sys.stderr)
@@ -273,7 +273,7 @@ def collect_kubernetes_resources(output_dir="ci-debug-bundle"):
                 file_path = output_root / artifact_relpath(resource, namespace)
                 file_path.parent.mkdir(parents=True, exist_ok=True)
                 file_path.write_text(output)
-            except SyntaxError | TypeError | ValueError:
+            except (SyntaxError, TypeError, ValueError):
                 raise
             except Exception as e:
                 print(f"    An unexpected error occurred collecting {resource} in {namespace}: {e}",
