@@ -10,6 +10,7 @@ import textwrap
 from typing import TYPE_CHECKING
 
 import certs
+import config
 
 # rhoai_in_kind lives in ../src; put it on the path so this script runs under a
 # plain interpreter (e.g. `python components/deploy.py` for local debugging) as well as under
@@ -60,11 +61,11 @@ def argocd_sync_cmd(app: str) -> str:
     # and unexpected happened.
     return (
         f"timeout {ARGOCD_SYNC_TIMEOUT + 30}s argocd app sync {app} "
-        f"--timeout {ARGOCD_SYNC_TIMEOUT} "
-        f"--retry-limit {ARGOCD_SYNC_RETRY_LIMIT} "
-        f"--retry-backoff-duration {ARGOCD_SYNC_RETRY_BACKOFF_DURATION} "
-        f"--retry-backoff-factor {ARGOCD_SYNC_RETRY_BACKOFF_FACTOR} "
-        f"--retry-backoff-max-duration {ARGOCD_SYNC_RETRY_BACKOFF_MAX_DURATION}"
+        + f"--timeout {ARGOCD_SYNC_TIMEOUT} "
+        + f"--retry-limit {ARGOCD_SYNC_RETRY_LIMIT} "
+        + f"--retry-backoff-duration {ARGOCD_SYNC_RETRY_BACKOFF_DURATION} "
+        + f"--retry-backoff-factor {ARGOCD_SYNC_RETRY_BACKOFF_FACTOR} "
+        + f"--retry-backoff-max-duration {ARGOCD_SYNC_RETRY_BACKOFF_MAX_DURATION}"
     )
 
 
@@ -503,13 +504,9 @@ def _deploy(workbench_branch: str) -> None:
         sh("kubectl apply -k components/oauth-server")
 
     with gha_log_group("Create users"):
-        for username in [
-            # ods-ci users
-            "htpasswd-cluster-admin-user", "admin-user", "ldap-admin1", "ldap-user1", "ldap-user2", "ldap-admin2", "ldap-user9",
-            # cypress e2e users
-            # foo-user,
-            "contributor-username", "adminuser",
-        ]:
+        # SSOT: components/config.py TEST_USERS - must cover every user the test suites
+        # log in as (components/ods-ci/test-variables.yml, odh-dashboard/Cypress).
+        for username in config.TEST_USERS:
             sh(f"kubectl create serviceaccount -n oauth-server {username} --dry-run=client -o yaml | kubectl apply -f -")
             # the full SA name is something like `system:serviceaccount:oauth-server:ldap-user2`
             sh(f"kubectl create clusterrolebinding -n oauth-server {username} --clusterrole cluster-admin --user={username} --serviceaccount=oauth-server:{username} --dry-run=client -o yaml | kubectl apply -f -")

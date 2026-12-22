@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import pathlib
+import shlex
 import textwrap
 import os
 import platform
@@ -23,6 +24,31 @@ def self_signed_issuer():
     )
     pathlib.Path("self-signed-issuer.yaml").write_text(request)
     sh("kubectl apply -f self-signed-issuer.yaml")
+
+def write_ca_keypair(key_path: pathlib.Path, cert_path: pathlib.Path) -> None:
+    """Writes the self-signed kind CA keypair via the `openssl req -x509` shell-out.
+
+    Extracted from ca_issuer() (which passes ca.key/ca.crt in the repo root) so the static
+    test suite can run this exact command and examine the certificate it generates.
+    """
+    # todo: remove dns name from cacert?
+    # Issue #94: macOS /usr/bin/openssl (LibreSSL) omits BasicConstraints (CA:TRUE), keyUsage,
+    # and subjectKeyIdentifier from `req -x509` unless explicitly configured, which makes
+    # cert-manager's CA Issuer reject my-cluster-ca-secret with "signing certificate is not a CA".
+    # Even on Linux, where OpenSSL 3+/4+ adds BasicConstraints and SKI by default (though not
+    # keyUsage), omitting keyUsage (keyCertSign) makes Python 3.13+ ssl.create_default_context() -
+    # which enables VERIFY_X509_STRICT - reject certificates signed by ca.crt with
+    # "CA cert does not include key usage extension". Hence the explicit basicConstraints,
+    # keyUsage, and subjectKeyIdentifier -addext flags below.
+    sh(
+        "openssl req -x509 -new -nodes -keyout " + shlex.quote(str(key_path))
+        + " -sha256 -days 3650 -out " + shlex.quote(str(cert_path))
+        + " -subj '/CN=My Cluster CA'"
+        + " -addext 'basicConstraints = critical, CA:TRUE'"
+        + " -addext 'keyUsage = critical, keyCertSign, cRLSign'"
+        + " -addext 'subjectKeyIdentifier = hash'"
+        + " -addext 'subjectAltName = DNS:*.apps.127.0.0.1.sslip.io'"
+    )
 
 def ca_issuer():
     """
@@ -53,23 +79,9 @@ def ca_issuer():
     # Error from server (InternalError): error when creating "my-cluster-ca-issuer.yaml": Internal error occurred: failed calling webhook "webhook.cert-manager.io": failed to call webhook: Post "https://cert-manager-webhook.cert-manager.svc:443/validate?timeout=30s": dial tcp 10.96.78.75:443: connect: connection refused
     sh("timeout 30s bash -c 'while ! kubectl apply -f my-cluster-ca-issuer.yaml; do sleep 1; done'")
 
-    # todo: remove dns name from cacert?
-    # Issue #94: macOS /usr/bin/openssl (LibreSSL) omits BasicConstraints (CA:TRUE), keyUsage,
-    # and subjectKeyIdentifier from `req -x509` unless explicitly configured, which makes
-    # cert-manager's CA Issuer reject my-cluster-ca-secret with "signing certificate is not a CA".
-    # Even on Linux, where OpenSSL 3+/4+ adds BasicConstraints and SKI by default (though not
-    # keyUsage), omitting keyUsage (keyCertSign) makes Python 3.13+ ssl.create_default_context() -
-    # which enables VERIFY_X509_STRICT - reject certificates signed by ca.crt with
-    # "CA cert does not include key usage extension". Hence the explicit basicConstraints,
-    # keyUsage, and subjectKeyIdentifier -addext flags below.
-    sh(
-        "openssl req -x509 -new -nodes -keyout ca.key -sha256 -days 3650 -out ca.crt"
-        + " -subj '/CN=My Cluster CA'"
-        + " -addext 'basicConstraints = critical, CA:TRUE'"
-        + " -addext 'keyUsage = critical, keyCertSign, cRLSign'"
-        + " -addext 'subjectKeyIdentifier = hash'"
-        + " -addext 'subjectAltName = DNS:*.apps.127.0.0.1.sslip.io'"
-    )
+    # The explicit -addext flags (and the issue #94 LibreSSL/OpenSSL history behind them)
+    # live with the command itself, inside write_ca_keypair().
+    write_ca_keypair(pathlib.Path("ca.key"), pathlib.Path("ca.crt"))
     sh("kubectl create secret tls my-cluster-ca-secret --cert=ca.crt --key=ca.key --namespace=cert-manager --dry-run=client -o yaml | kubectl apply -f -")
 
     # combined-ca-bundle.crt is what actually gets trusted by workloads (via SSL_CERT_FILE, see
@@ -87,9 +99,9 @@ def ca_issuer():
     # annotation has a hard 262144-byte cap ("metadata.annotations: Too long"), which client-side apply
     # hit as soon as combined-ca-bundle.crt (a near-duplicate of ca-bundle.crt) was added.
     sh(f"kubectl create configmap odh-trusted-ca-bundle --namespace=cert-manager "
-       f"--from-file=odh-ca-bundle.crt=ca.crt --from-file=ca-bundle.crt={system_ca_bundle_path} "
-       f"--from-file=combined-ca-bundle.crt=combined-ca-bundle.crt --dry-run=client -o yaml "
-       f"| kubectl apply --server-side --force-conflicts -f -")
+       + f"--from-file=odh-ca-bundle.crt=ca.crt --from-file=ca-bundle.crt={system_ca_bundle_path} "
+       + f"--from-file=combined-ca-bundle.crt=combined-ca-bundle.crt --dry-run=client -o yaml "
+       + f"| kubectl apply --server-side --force-conflicts -f -")
 
     ## Option 2: Use trust-manager (The Recommended Method) 🚀
 
@@ -164,8 +176,8 @@ def find_ca_bundle_path() -> str | None:
         system_bundle = pathlib.Path("macos-native-ca-bundle.pem").resolve().absolute().as_posix()
         sh(
             "security find-certificate -a -p "
-            "/System/Library/Keychains/SystemRootCertificates.keychain "
-            "> macos-native-ca-bundle.pem"
+            + "/System/Library/Keychains/SystemRootCertificates.keychain "
+            + "> macos-native-ca-bundle.pem"
         )
         if os.path.isfile(system_bundle):
             return system_bundle
