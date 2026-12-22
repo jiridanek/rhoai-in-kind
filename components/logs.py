@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Callable, Dict, Any, List
 
 """
@@ -89,26 +90,27 @@ def get_api_group_from_apiversion(api_version: str) -> str:
     return api_version.split('/')[0]
 
 
-@dataclasses.dataclass
-class Resource:
+@dataclasses.dataclass(frozen=True)
+class ApiResource:
     """
-    Represents a Kubernetes resource type.
-    """
-    api_version: str
-    kind: str
+    Represents a Kubernetes API resource type as parsed from `kubectl api-resources -o wide`.
 
-def discover_api_resources() -> tuple[list[Resource], list[Resource]]:
+    Pure data of the functional core: `name` is the already-plural NAME column (pods,
+    deployments), `api_group` is the API group of the APIVERSION column ("core" for core
+    resources), and `namespaced` mirrors the NAMESPACED column.
     """
-    Discovers available API resources using 'kubectl api-resources'.
+    name: str
+    api_group: str
+    namespaced: bool
 
-    Returns:
-        A tuple containing two lists: (cluster_scoped_types, namespaced_types).
+
+def parse_api_resources(wide_output: str) -> list[ApiResource]:
     """
-    print("Discovering API resources...")
-    output = run_kubectl_command(["api-resources", "--no-headers=true", "-o", "wide"])
+    Parses `kubectl api-resources --no-headers=true -o wide` output into ApiResource values.
 
-    cluster_scoped_types = []
-    namespaced_types = []
+    Pure function - value in, value out; no subprocesses, no filesystem I/O.
+    """
+    resources: list[ApiResource] = []
 
     # Parse the output (standard wide format: NAME SHORTNAMES APIVERSION NAMESPACED KIND VERBS).
     # SHORTNAMES is empty for many resources - e.g. ALL admissionregistration.k8s.io kinds
@@ -118,7 +120,7 @@ def discover_api_resources() -> tuple[list[Resource], list[Resource]]:
     # which is why the PR #138 cluster-logs artifact had no webhook/MutatingAdmissionPolicy state
     # to diagnose Kyverno 1.20's enforcement path from. Anchor on the NAMESPACED column
     # ('true'/'false') instead.
-    for line in output.splitlines():
+    for line in wide_output.splitlines():
         if not line.strip():
             continue
         # Split by whitespace, handle potential multiple spaces
@@ -127,14 +129,13 @@ def discover_api_resources() -> tuple[list[Resource], list[Resource]]:
             print(f"Skipping unexpected line format from api-resources: {line}", file=sys.stderr)
             continue
 
-        resource_name = parts[0]
         # VERBS (the last column) is a bracketed list that may itself contain spaces, so only the
         # leading fixed columns are parsed. With a shortname the columns are
         # NAME SHORTNAME APIVERSION NAMESPACED KIND; without one everything after NAME shifts left.
         if parts[3].lower() in ('true', 'false'):
-            api_version, is_namespaced_str, kind = parts[2], parts[3].lower(), parts[4]
+            name, api_version, namespaced, kind = parts[0], parts[2], parts[3].lower() == 'true', parts[4]
         elif parts[2].lower() in ('true', 'false'):
-            api_version, is_namespaced_str, kind = parts[1], parts[2].lower(), parts[3]
+            name, api_version, namespaced, kind = parts[0], parts[1], parts[2].lower() == 'true', parts[3]
         else:
             print(f"Skipping unexpected line format from api-resources: {line}", file=sys.stderr)
             continue
@@ -142,68 +143,92 @@ def discover_api_resources() -> tuple[list[Resource], list[Resource]]:
         # Never collect Secret objects: artifacts of this public repository must not contain
         # credential material. They stayed out before only as a side effect of the broken parse
         # above (secrets has no shortname); now that shortname-less rows are parsed, skip them.
-        if kind == "Secret":
+        if name == "secrets" or kind == "Secret":
             continue
 
-        resource = Resource(api_version=api_version, kind=resource_name)
-        if is_namespaced_str == 'true':
-            namespaced_types.append(resource)
-        elif is_namespaced_str == 'false':
-            cluster_scoped_types.append(resource)
-        # else: unexpected value in NAMESPACED column
+        resources.append(ApiResource(
+            name=name,
+            api_group=get_api_group_from_apiversion(api_version),
+            namespaced=namespaced,
+        ))
+    return resources
 
-    print(
-        f"Discovered {len(cluster_scoped_types)} cluster-scoped and {len(namespaced_types)} namespaced resource types.")
-    return cluster_scoped_types, namespaced_types
+
+def kubectl_resource_arg(resource: ApiResource) -> str:
+    """Return the resource argument for `kubectl get`, qualified by API group when non-core."""
+    if resource.api_group == "core":
+        return resource.name
+    return f"{resource.name}.{resource.api_group}"
+
+
+def artifact_relpath(resource: ApiResource, namespace: str | None = None) -> Path:
+    """
+    Returns the bundle-relative artifact path for one resource-type dump.
+
+    Pure function - value in, value out; no subprocesses, no filesystem I/O.
+
+    Namespaced resources land under namespaces/<namespace>/<api_group>/<name>.yaml,
+    cluster-scoped ones under cluster-scoped-resources/<api_group>/<name>.yaml (the namespace
+    argument is ignored for cluster-scoped resources). `<name>` is the already-plural NAME
+    column of `kubectl api-resources` - do not append another "s" (issue #144: podss.yaml).
+    """
+    if resource.namespaced:
+        if namespace is None:
+            raise ValueError(f"namespace is required for namespaced resource {resource.name!r}")
+        root = Path("namespaces") / sanitize_filename(namespace)
+    else:
+        root = Path("cluster-scoped-resources")
+    return root / sanitize_filename(resource.api_group) / f"{sanitize_filename(resource.name.lower())}.yaml"
 
 
 def collect_kubernetes_resources(output_dir="ci-debug-bundle"):
     """
     Collects Kubernetes resource definitions (YAML) from the cluster.
 
+    Imperative shell around the pure core: it runs kubectl and writes files, while
+    parse_api_resources and artifact_relpath own all parsing and artifact-path decisions.
+
     Args:
         output_dir (str): Base directory to save resources.
     """
     print(f"Starting resource collection into '{output_dir}'...")
 
-    cluster_scoped_dir = os.path.join(output_dir, "cluster-scoped-resources")
-    namespaces_dir = os.path.join(output_dir, "namespaces")
+    output_root = Path(output_dir)
+    cluster_scoped_dir = output_root / "cluster-scoped-resources"
+    namespaces_dir = output_root / "namespaces"
 
-    os.makedirs(cluster_scoped_dir, exist_ok=True)
-    os.makedirs(namespaces_dir, exist_ok=True)
+    cluster_scoped_dir.mkdir(parents=True, exist_ok=True)
+    namespaces_dir.mkdir(parents=True, exist_ok=True)
 
     # --- Discover Resource Types Dynamically ---
-    cluster_scoped_types, namespaced_types = discover_api_resources()
+    print("Discovering API resources...")
+    resources = parse_api_resources(
+        run_kubectl_command(["api-resources", "--no-headers=true", "-o", "wide"]))
+    cluster_scoped_types = [resource for resource in resources if not resource.namespaced]
+    namespaced_types = [resource for resource in resources if resource.namespaced]
+    print(
+        f"Discovered {len(cluster_scoped_types)} cluster-scoped and {len(namespaced_types)} namespaced resource types.")
 
     # --- Collect Cluster-Scoped Resources ---
     print("\nCollecting cluster-scoped resources...")
-    for resource_type in cluster_scoped_types:
-        print(f"  Collecting {resource_type.kind}...")
+    for resource in cluster_scoped_types:
+        print(f"  Collecting {resource.name}...")
         try:
             # Use --ignore-not-found to skip types that don't exist in the cluster
             # Use --chunk-size=0 to attempt to get all items in one go for large clusters
             output = run_kubectl_command(
-                ["get", resource_type.kind, "-o", "yaml", "--ignore-not-found=true", "--chunk-size=0"])
+                ["get", kubectl_resource_arg(resource), "-o", "yaml", "--ignore-not-found=true", "--chunk-size=0"])
             if not output.strip():
-                # print(f"    No {resource_type} found or type does not exist.") # Can be noisy
                 continue
 
-            api_version = resource_type.api_version
-            kind = resource_type.kind
-            api_group = get_api_group_from_apiversion(api_version)
-
-            # Create directory structure: cluster-scoped-resources/<api_group>/<kind>.yaml
-            resource_type_dir = os.path.join(cluster_scoped_dir, sanitize_filename(api_group))
-            os.makedirs(resource_type_dir, exist_ok=True)
-
-            file_path = os.path.join(resource_type_dir, f"{sanitize_filename(kind.lower())}.yaml")
-            with open(file_path, "w") as f:
-                f.write(output)
-            # print(f"    Saved {kind} '{name}'") # Optional: print each saved resource
-        except SyntaxError | TypeError | ValueError:
+            # Artifact structure: cluster-scoped-resources/<api_group>/<name>.yaml
+            file_path = output_root / artifact_relpath(resource)
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            file_path.write_text(output)
+        except (SyntaxError, TypeError, ValueError):
             raise
         except Exception as e:
-            print(f"    An unexpected error occurred collecting {resource_type}: {e}", file=sys.stderr)
+            print(f"    An unexpected error occurred collecting {resource}: {e}", file=sys.stderr)
 
     # --- Collect Namespaced Resources ---
     print("\nCollecting namespaced resources...")
@@ -219,53 +244,39 @@ def collect_kubernetes_resources(output_dir="ci-debug-bundle"):
 
     for namespace in all_namespaces:
         print(f"  Collecting resources for namespace: {namespace}")
-        namespace_output_dir = os.path.join(namespaces_dir, sanitize_filename(namespace))
-        os.makedirs(namespace_output_dir, exist_ok=True)
+        namespace_output_dir = namespaces_dir / sanitize_filename(namespace)
+        namespace_output_dir.mkdir(parents=True, exist_ok=True)
 
         # Save the namespace definition itself
         try:
             # NOTE: this may fail if namespace was terminating
             ns_yaml = run_kubectl_command(["get", "namespace", namespace, "-o", "yaml"])
-            with open(os.path.join(namespace_output_dir, f"{sanitize_filename(namespace)}.yaml"), "w") as f:
-                f.write(ns_yaml)
+            (namespace_output_dir / f"{sanitize_filename(namespace)}.yaml").write_text(ns_yaml)
         except Exception as e:
             print(f"    Error collecting namespace definition for {namespace}: {e}", file=sys.stderr)
 
-        for resource_type in namespaced_types:
-            print(f"    Collecting {resource_type.kind} in {namespace}...")  # Can be noisy
+        for resource in namespaced_types:
+            print(f"    Collecting {resource.name} in {namespace}...")  # Can be noisy
             try:
                 # Use --ignore-not-found to skip types that don't exist in the namespace or cluster
                 # Use --chunk-size=0 for large namespaces
                 output = run_kubectl_command(
-                    ["get", resource_type.kind, "-n", namespace, "-o", "yaml", "--ignore-not-found=true", "--chunk-size=0"])
+                    ["get", kubectl_resource_arg(resource), "-n", namespace, "-o", "yaml", "--ignore-not-found=true", "--chunk-size=0"])
 
                 if not output.strip():
-                    print(f"      No {resource_type.kind} found in {namespace}.")  # Can be noisy
+                    print(f"      No {resource.name} found in {namespace}.")  # Can be noisy
                     continue
 
-                api_version = resource_type.api_version
-                kind = resource_type.kind
-                api_group = get_api_group_from_apiversion(api_version)
-
-                # Handle core resources specifically
-                if api_group == "core":
-                    resource_type_dir = os.path.join(namespace_output_dir, "core")
-                else:
-                    # Structure: namespaces/<namespace>/<api_group>/<kind>.yaml
-                    resource_type_dir = os.path.join(namespace_output_dir, sanitize_filename(api_group))
-
-                os.makedirs(resource_type_dir, exist_ok=True)
-
-                # `kind` holds the NAME column of `kubectl api-resources`, already plural (pods,
-                # deployments) - do not append another "s" (issue #144: podss.yaml).
-                file_path = os.path.join(resource_type_dir, f"{sanitize_filename(kind.lower())}.yaml")
-                with open(file_path, "w") as f:
-                    f.write(output)
-                # print(f"      Saved {kind} '{name}' in {namespace}") # Optional: print each saved resource
-            except SyntaxError | TypeError | ValueError:
+                # Artifact structure: namespaces/<namespace>/<api_group>/<name>.yaml, where
+                # <name> is the already-plural NAME column of `kubectl api-resources` - do not
+                # append another "s" (issue #144: podss.yaml).
+                file_path = output_root / artifact_relpath(resource, namespace)
+                file_path.parent.mkdir(parents=True, exist_ok=True)
+                file_path.write_text(output)
+            except (SyntaxError, TypeError, ValueError):
                 raise
             except Exception as e:
-                print(f"    An unexpected error occurred collecting {resource_type} in {namespace}: {e}",
+                print(f"    An unexpected error occurred collecting {resource} in {namespace}: {e}",
                       file=sys.stderr)
 
     print("\nResource collection complete.")
