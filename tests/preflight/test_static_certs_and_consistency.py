@@ -697,11 +697,13 @@ def _pytest_mark_names(expressions: list[ast.expr]) -> set[str]:
 
 
 def _module_pytestmarks(tree: ast.Module) -> set[str]:
-    """Marks from module-level `pytestmark = [...]`, which apply to every test in the module.
+    """Marks from the final module-level `pytestmark = [...]` assignment.
 
     The test_cluster_level{1,2,3}_*.py files pin cluster + gate level once at module scope
     instead of decorating every test; only module-level assignments count here (walking the
-    whole tree would wrongly pick up function-local variables named pytestmark).
+    whole tree would wrongly pick up function-local variables named pytestmark). Pytest applies
+    only the value of the LAST top-level assignment - an earlier assignment is dead - so this
+    returns that final assignment's marks rather than a union across assignments.
     """
     marks: set[str] = set()
     for node in tree.body:
@@ -711,7 +713,7 @@ def _module_pytestmarks(tree: ast.Module) -> set[str]:
             continue
         value = node.value
         elements = value.elts if isinstance(value, (ast.List, ast.Tuple, ast.Set)) else [value]
-        marks |= _pytest_mark_names(elements)
+        marks = _pytest_mark_names(elements)
     return marks
 
 
