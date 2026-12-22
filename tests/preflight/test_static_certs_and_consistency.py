@@ -107,6 +107,22 @@ def _openssl_ca_command(certs_py: str) -> str:
     return commands[0]
 
 
+def _sh_command_strings(certs_py: str) -> list[str]:
+    """Literal sh() command strings in certs.py; non-literal (concatenated/f-string) calls are skipped."""
+    commands = []
+    for node in ast.walk(ast.parse(certs_py)):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "sh"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            commands.append(node.args[0].value)
+    return commands
+
+
 def _issue_leaf(ca_certificate: x509.Certificate, ca_private_key, tmp_path: Path) -> tuple[Path, Path]:
     """Issues a minimal *.apps.127.0.0.1.sslip.io leaf signed by the generated CA."""
     leaf_key = ec.generate_private_key(ec.SECP256R1())
@@ -500,6 +516,47 @@ def test_argocd_repo_secrets_cover_all_applications(repo_root: Path) -> None:
             f"repository Secret for {repo_url} must set depth: \"1\" for shallow clones"
             + " (commit eb84723 - full odh-dashboard clones timed out in CI)",
         )
+
+
+@pytest.mark.static
+def test_certs_waits_are_status_driven_not_blind_retries(repo_root: Path) -> None:
+    """S4: certs.py must wait on cert-manager status, not blind-retry it (issue #142).
+
+    Downstream consumers: components/deploy.py runs certs.ca_issuer() as the "Generate
+    certs" step of every CI cluster deployment, against the cert-manager version pinned
+    in deploy.py (v1.22.0). The old `timeout 30s bash -c 'while ! kubectl apply'` retry
+    loop burned its whole budget papering over the admission webhook's actual state
+    (connection refused while Service cert-manager-webhook had no ready endpoints, x509
+    while cainjector had not injected the caBundle), then failed with timeout's generic
+    exit 124; `kubectl wait --for=condition=Ready` likewise only ever printed "timed out
+    waiting for the condition". Issue #142 requires waiting on the observable status
+    instead - the webhook endpoints and injected CA bundle, the Certificate Ready=True
+    condition with its actual reason/status on failure - and printing
+    `kubectl get certificate -A -o wide` at the end of the certs step so CI logs show
+    certificate expirations (the EXPIRATION column cert-manager v1.22 added,
+    cert-manager/cert-manager#9080).
+    """
+    certs_py = _read(repo_root, "components/certs.py")
+    commands = _sh_command_strings(certs_py)
+    assert commands, "certs.py must route its kubectl invocations through its sh() helper"
+    blind_retries = [cmd for cmd in commands if "while !" in cmd]
+    assert not blind_retries, (
+        "certs.py must not blind-retry kubectl commands against the cert-manager webhook (issue #142):"
+        + f" {blind_retries}; wait for its observable status (endpoints + injected CA bundle) instead"
+    )
+    assert "wait_for_cert_manager_webhook()" in certs_py, (
+        "certs.py must wait for the cert-manager admission webhook's status before applying the"
+        + " Issuer instead of blind-retrying the apply (issue #142)"
+    )
+    assert "wait_for_certificate_ready(" in certs_py, (
+        "certs.py must wait on the Certificate Ready=True condition and fail fast with its actual"
+        + " reason/status on timeout instead of a generic kubectl wait message (issue #142)"
+    )
+    assert "kubectl get certificate -A -o wide" in certs_py, (
+        "the certs step must print kubectl get certificate -A -o wide so CI logs show certificate"
+        + " expirations via the EXPIRATION column added in cert-manager v1.22"
+        + " (cert-manager/cert-manager#9080, issue #142)"
+    )
 
 
 @pytest.mark.static
