@@ -184,23 +184,19 @@ def _extract_policy_docs(
     repo_root: Path,
     filename: str,
     tmp_path: Path,
-    names: set[str] | None = None,
+    names: set[str],
 ) -> Path:
-    """Extracts the policies.kyverno.io/v1 documents into a standalone policy file.
+    """Extracts the named policies into a standalone single-policy file for `kyverno apply`.
 
-    EMPIRICAL kyverno apply v1.19/v1.20 behavior: when a YAML file starts with an RBAC
-    ClusterRole document rather than a policy (imagestream-status-policy.yaml,
-    notebook-routes-policy.yaml, pipelines-routes-policy.yaml), `kyverno apply` loads ZERO
-    rules from that file. Only the extracted policies.kyverno.io/v1 documents evaluate.
+    Only policy.yaml needs this - it batches several independent policies in one file, so
+    each test extracts exactly the policies it asserts on. The *-policy.yaml files contain
+    strictly policies.kyverno.io/v1 documents and go to `kyverno apply` unchanged.
     """
     docs = []
     for doc in _policy_files(repo_root)[filename]:
-        if doc.get("apiVersion") != "policies.kyverno.io/v1":
-            continue
-        if names is not None and doc["metadata"]["name"] not in names:
-            continue
-        docs.append(doc)
-    assert docs, "no policies.kyverno.io/v1 documents found in " + filename
+        if (doc.get("metadata") or {}).get("name") in names:
+            docs.append(doc)
+    assert docs, "no policies named " + str(sorted(names)) + " found in " + filename
     target = tmp_path / (filename.removesuffix(".yaml") + "-policies.yaml")
     target.write_text(yaml.safe_dump_all(docs, sort_keys=False))
     return target
@@ -217,7 +213,7 @@ def test_kyverno_imagestream_status_mutation(
     #111-era debugging). Asserts one status entry per spec tag, integer generation, and the
     sha256 extraction for digest refs.
     """
-    policy = _extract_policy_docs(repo_root, "imagestream-status-policy.yaml", tmp_path)
+    policy = repo_root / "components/02-kyverno/imagestream-status-policy.yaml"
     digest = "sha256:" + "ab" * 32
     tag_ref = "registry.redhat.io/rhoai/odh-workbench-jupyter-minimal-cpu-py312-rhel9:v2.25"
     digest_ref = "registry.redhat.io/rhoai/odh-workbench-jupyter-minimal-cpu-py312-rhel9@" + digest
@@ -271,7 +267,7 @@ def test_kyverno_notebook_routes_generation_and_host_mutation(
     gateway passthrough listener (issue #95: with operations limited to CREATE, the
     generated TLSRoute was deleted on the very first UPDATE).
     """
-    policy = _extract_policy_docs(repo_root, "notebook-routes-policy.yaml", tmp_path)
+    policy = repo_root / "components/02-kyverno/notebook-routes-policy.yaml"
     resource = tmp_path / "notebook-route.yaml"
     resource.write_text(
         yaml.safe_dump(
@@ -335,7 +331,7 @@ def test_kyverno_pipelines_routes_generation_and_host_mutation(
     HTTPRoute must attach to the https-terminate listener on port 8443 and the
     DestinationRule must disable TLS verification (SIMPLE + insecureSkipVerify).
     """
-    policy = _extract_policy_docs(repo_root, "pipelines-routes-policy.yaml", tmp_path)
+    policy = repo_root / "components/02-kyverno/pipelines-routes-policy.yaml"
     owner_references = [
         {
             "apiVersion": "datasciencepipelinesapplications.opendatahub.io/v1alpha1",
@@ -540,6 +536,14 @@ def test_kyverno_volume_mounts_and_request_removal(
     in place instead of duplicating it (issue #88 - apiserver rejects duplicate mountPath),
     the odh-trusted-ca-bundle source must stay optional (boot race), and cpu
     requests/limits are stripped so pods fit the small kind node.
+
+    Pass 2 re-applies the policy to the pass-1 output because Kyverno 1.19 applied a
+    MutatingPolicy's JSONPatch exactly once per pod-create while 1.20 applies it twice
+    (PR #138 diagnosis - enforcement leaves no kyverno-admission-controller log lines, and
+    the duplicated volume is what got every pod in CA-injected namespaces rejected), so
+    every op must be replace-or-add: re-application must not duplicate the
+    service-ca-kube-api-access volume, the service-account volumeMount (issue #88), or the
+    SSL_CERT_FILE env entry, and the BestEffort request rewrites must stay stable.
     """
     policy = _extract_policy_docs(
         repo_root,
@@ -576,6 +580,7 @@ def test_kyverno_volume_mounts_and_request_removal(
             {"name": "test-ns", "labels": {"rhoai-in-kind.io/inject-openshift-ca": "true"}}
         ],
     }
+    values_file = _write(tmp_path, "values.yaml", values)
     out_dir = tmp_path / "out"
     result = _kyverno_apply(
         kyverno_bin,
@@ -583,11 +588,13 @@ def test_kyverno_volume_mounts_and_request_removal(
         policy,
         _write(tmp_path, "pod.yaml", pod),
         out_dir,
-        values_file=_write(tmp_path, "values.yaml", values),
+        values_file=values_file,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     mutated = next(doc for doc in _output_docs(out_dir) if doc.get("kind") == "Pod")
     container = mutated["spec"]["containers"][0]
+    ca_volumes = [v for v in mutated["spec"]["volumes"] if v.get("name") == "service-ca-kube-api-access"]
+    assert len(ca_volumes) == 1, f"first application already duplicated the volume: {mutated['spec']['volumes']}"
     sa_mounts = [m for m in container["volumeMounts"] if m["mountPath"] == sa_mount_path]
     assert len(sa_mounts) == 1, f"service-account mount duplicated (issue #88): {container['volumeMounts']}"
     assert sa_mounts[0]["name"] == "service-ca-kube-api-access"
@@ -608,67 +615,9 @@ def test_kyverno_volume_mounts_and_request_removal(
     assert "cpu" not in container["resources"].get("limits", {})
     assert container["resources"]["requests"]["memory"] == "0"
 
-
-@pytest.mark.static
-def test_kyverno_volume_mounts_reapplication_is_idempotent(
-    kyverno_bin: str, kyverno_output_flag: str, repo_root: Path, tmp_path: Path
-) -> None:
-    """S3 offline: CA-injection and request-removal mutations must survive re-application (PR #138).
-
-    Kyverno 1.19 applied a MutatingPolicy's JSONPatch exactly once per pod-create; 1.20 applies it
-    twice (PR #138 diagnosis - enforcement leaves no kyverno-admission-controller log lines, and
-    the duplicated volume below is what got every pod in CA-injected namespaces rejected), so
-    every op must be replace-or-add. Re-applying the policy to its own output must not duplicate
-    the service-ca-kube-api-access volume, the service-account volumeMount (issue #88), or the
-    SSL_CERT_FILE env entry, and the BestEffort request rewrites must stay stable.
-    """
-    policy = _extract_policy_docs(
-        repo_root,
-        "policy.yaml",
-        tmp_path,
-        names={"openshift-like-volume-mounts", "remove-cpu-memory-requests"},
-    )
-    sa_mount_path = "/var/run/secrets/kubernetes.io/serviceaccount"
-    pod = {
-        "apiVersion": "v1",
-        "kind": "Pod",
-        "metadata": {"name": "probe-pod", "namespace": "test-ns"},
-        "spec": {
-            "containers": [
-                {
-                    "name": "main",
-                    "image": "registry.example.com/img:1",
-                    "volumeMounts": [
-                        {"name": "kube-api-access-abcde", "readOnly": True, "mountPath": sa_mount_path}
-                    ],
-                    "resources": {"requests": {"cpu": "500m", "memory": "1Gi"}},
-                }
-            ]
-        },
-    }
-    values = {
-        "apiVersion": "cli.kyverno.io/v1alpha1",
-        "kind": "Values",
-        "metadata": {"name": "values"},
-        "namespaceSelector": [
-            {"name": "test-ns", "labels": {"rhoai-in-kind.io/inject-openshift-ca": "true"}}
-        ],
-    }
-    out_dir = tmp_path / "out"
-    result = _kyverno_apply(
-        kyverno_bin,
-        kyverno_output_flag,
-        policy,
-        _write(tmp_path, "pod.yaml", pod),
-        out_dir,
-        values_file=_write(tmp_path, "values.yaml", values),
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    mutated = next(doc for doc in _output_docs(out_dir) if doc.get("kind") == "Pod")
-    ca_volumes = [v for v in mutated["spec"]["volumes"] if v.get("name") == "service-ca-kube-api-access"]
-    assert len(ca_volumes) == 1, f"first application already duplicated the volume: {mutated['spec']['volumes']}"
-
-    # Re-apply to the already-mutated pod: what Kyverno 1.20 effectively does per pod-create.
+    # Pass 2: re-apply the policy to its own output - what Kyverno 1.20 effectively does
+    # per pod-create (PR #138). Every op must be replace-or-add, or the volumes, mounts,
+    # env entries above duplicate and the apiserver rejects the pod.
     out_dir_2 = tmp_path / "out-2"
     result_2 = _kyverno_apply(
         kyverno_bin,
@@ -676,7 +625,7 @@ def test_kyverno_volume_mounts_reapplication_is_idempotent(
         policy,
         _write(tmp_path, "pod-mutated.yaml", mutated),
         out_dir_2,
-        values_file=tmp_path / "values.yaml",
+        values_file=values_file,
     )
     assert result_2.returncode == 0, result_2.stdout + result_2.stderr
     remutated = next(doc for doc in _output_docs(out_dir_2) if doc.get("kind") == "Pod")
@@ -706,7 +655,7 @@ def test_kyverno_forces_dspa_pipelinestore_database(
     implemented for Kubernetes pipeline store", RHOAIENG-32942) on the pinned DSPO community
     tag; the policy forces the MariaDB-backed database mode instead (issue #70).
     """
-    policy = _extract_policy_docs(repo_root, "dspa-pipelinestore-policy.yaml", tmp_path)
+    policy = repo_root / "components/02-kyverno/dspa-pipelinestore-policy.yaml"
     dspa_crd = {
         "apiVersion": "apiextensions.k8s.io/v1",
         "kind": "CustomResourceDefinition",

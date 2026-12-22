@@ -1,0 +1,194 @@
+# ClusterRole/ClusterRoleBinding pairs granting the Kyverno controllers the API access
+# the policies in imagestream-status-policy.yaml, notebook-routes-policy.yaml and
+# pipelines-routes-policy.yaml need. Kept in this separate file so those files hold
+# strictly policies.kyverno.io/v1 documents - kyverno apply (the preflight offline
+# checks) loads zero rules from a YAML that starts with an RBAC document - and so the
+# RBAC ships with the kustomize build (kubectl apply -k in deploy.py) rather than the
+# later per-policy kubectl apply -f batch.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno-imagestream-manager
+rules:
+  - apiGroups:
+      - image.openshift.io
+    resources:
+      - imagestreams
+      - imagestreams/status
+    verbs:
+      - get
+      - list
+      - watch
+      - update
+      - patch
+      - create
+      - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kyverno-bind-imagestream-manager
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kyverno-imagestream-manager
+subjects:
+  - kind: ServiceAccount
+    name: kyverno-reports-controller
+    namespace: kyverno
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  # NOTE: the kyverno-pipeline-route-manager ClusterRole further down in this file is
+  # deliberately differently scoped and under a distinct name. These two roles used to
+  # live in notebook-routes-policy.yaml and pipelines-routes-policy.yaml as ClusterRoles
+  # with the SAME name ("kyverno-route-tlsroute-manager") but different, non-overlapping
+  # rule sets - `kubectl apply` on either file silently clobbered
+  # the other's RBAC grants (no merging across files for a same-named cluster-scoped object),
+  # since a ClusterRole isn't a Kustomize/Kyverno concept, just a plain resource whose whole
+  # object gets replaced by the last apply. Confirmed live in #95's investigation: this caused
+  # kyverno-background-controller to lose "get/create destinationrules"/"get/create httproutes"
+  # permissions whenever notebook-routes-policy.yaml was applied after pipelines-routes-policy.yaml,
+  # breaking DSPA's DestinationRule/HTTPRoute generation with "... is forbidden: User
+  # \"system:serviceaccount:kyverno:kyverno-background-controller\" cannot get resource ...".
+  # Distinct names per role avoid the collision entirely.
+  name: kyverno-notebook-route-manager
+rules:
+  - apiGroups:
+      - gateway.networking.k8s.io
+    resources:
+      - gateways
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - gateway.networking.k8s.io
+    resources:
+      - tlsroutes
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+  - apiGroups:
+      - route.openshift.io
+    resources:
+      - routes
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kyverno-bind-notebook-route-manager
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kyverno-notebook-route-manager
+subjects:
+  - kind: ServiceAccount
+    name: kyverno-admission-controller
+    namespace: kyverno
+  - kind: ServiceAccount
+    name: kyverno-background-controller
+    namespace: kyverno
+  - kind: ServiceAccount
+    name: kyverno-reports-controller
+    namespace: kyverno
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  # NOTE: kyverno-notebook-route-manager above is deliberately differently scoped and
+  # under a distinct name - see its comment for why (#95): the two roles used to live in
+  # notebook-routes-policy.yaml and pipelines-routes-policy.yaml sharing the name
+  # "kyverno-route-tlsroute-manager" with different rule sets, and whichever file was
+  # applied last silently clobbered the other's RBAC grants.
+  name: kyverno-pipeline-route-manager
+rules:
+  - apiGroups:
+      - gateway.networking.k8s.io
+    resources:
+      - gateways
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - gateway.networking.k8s.io
+    resources:
+      - tlsroutes
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+  - apiGroups:
+      - networking.istio.io
+    resources:
+      - destinationrules
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+  - apiGroups:
+      - gateway.networking.k8s.io
+    resources:
+      - httproutes
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+  - apiGroups:
+      - route.openshift.io
+    resources:
+      - routes
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kyverno-bind-pipeline-route-manager
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kyverno-pipeline-route-manager
+subjects:
+  - kind: ServiceAccount
+    name: kyverno-admission-controller
+    namespace: kyverno
+  - kind: ServiceAccount
+    name: kyverno-background-controller
+    namespace: kyverno
+  - kind: ServiceAccount
+    name: kyverno-reports-controller
+    namespace: kyverno
