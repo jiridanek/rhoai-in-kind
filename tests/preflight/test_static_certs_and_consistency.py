@@ -707,11 +707,19 @@ def _module_pytestmarks(tree: ast.Module) -> set[str]:
     """
     marks: set[str] = set()
     for node in tree.body:
-        if not isinstance(node, ast.Assign):
+        if isinstance(node, ast.Assign):
+            if not any(isinstance(target, ast.Name) and target.id == "pytestmark" for target in node.targets):
+                continue
+            value = node.value
+        elif isinstance(node, ast.AnnAssign):
+            # `pytestmark: list = [...]` sets the same module attribute pytest reads
+            if not (isinstance(node.target, ast.Name) and node.target.id == "pytestmark"):
+                continue
+            if node.value is None:
+                continue
+            value = node.value
+        else:
             continue
-        if not any(isinstance(target, ast.Name) and target.id == "pytestmark" for target in node.targets):
-            continue
-        value = node.value
         elements = value.elts if isinstance(value, (ast.List, ast.Tuple, ast.Set)) else [value]
         marks = _pytest_mark_names(elements)
     return marks
