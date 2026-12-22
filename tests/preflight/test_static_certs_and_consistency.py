@@ -697,6 +697,12 @@ def _module_pytestmarks(tree: ast.Module) -> set[str]:
     whole tree would wrongly pick up function-local variables named pytestmark). Pytest applies
     only the value of the LAST top-level assignment - an earlier assignment is dead - so this
     returns that final assignment's marks rather than a union across assignments.
+
+    Unsupported forms (name references, BinOp like `[pytest.mark.cluster] + EXTRA`, or
+    `pytestmark += ...`) are not silently discarded - they produce an assertion that
+    names the offending file, because treating them as empty marks would let cluster
+    tests bypass the gate-level check (a missing level would pass) or report a missing
+    level that pytest actually applies.
     """
     marks: set[str] = set()
     for node in tree.body:
@@ -711,9 +717,38 @@ def _module_pytestmarks(tree: ast.Module) -> set[str]:
             if node.value is None:
                 continue
             value = node.value
+        elif isinstance(node, ast.AugAssign):
+            if not (isinstance(node.target, ast.Name) and node.target.id == "pytestmark"):
+                continue
+            assert False, (
+                f"unsupported pytestmark form at line {node.lineno}: `pytestmark += ...`"
+                + " - this test only handles `pytestmark = [...]` with literal"
+                + " pytest.mark.<name> entries; add explicit handling or rewrite the module"
+                + " to a plain assignment"
+            )
         else:
             continue
-        elements = value.elts if isinstance(value, (ast.List, ast.Tuple, ast.Set)) else [value]
+        if isinstance(value, (ast.List, ast.Tuple, ast.Set)):
+            elements: list[ast.expr] = list(value.elts)
+        elif isinstance(value, ast.Attribute) and isinstance(value.value, ast.Attribute) \
+                and isinstance(value.value.value, ast.Name) \
+                and value.value.value.id == "pytest" and value.value.attr == "mark":
+            # Direct single mark: `pytestmark = pytest.mark.cluster`
+            elements = [value]
+        elif isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) \
+                and isinstance(value.func.value, ast.Attribute) \
+                and isinstance(value.func.value.value, ast.Name) \
+                and value.func.value.value.id == "pytest" and value.func.value.attr == "mark":
+            elements = [value]
+        else:
+            assert False, (
+                f"unsupported pytestmark assignment at line {node.lineno}:"
+                + f" {ast.unparse(value)[:120]} - this test only handles literal"
+                + " `pytest.mark.<name>` collections; a name or expression such as"
+                + " `[pytest.mark.cluster] + EXTRA` would silently yield no marks and let"
+                + " cluster tests bypass the gate-level check - resolve it or make the test"
+                + " handle that form explicitly"
+            )
         marks = _pytest_mark_names(elements)
     return marks
 
