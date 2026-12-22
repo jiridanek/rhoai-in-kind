@@ -1,7 +1,8 @@
 """Static preflight checks S1 and S4: generated CA certificates and cross-file consistency.
 
-S1 executes the exact `openssl req -x509` command from components/certs.py ca_issuer() and proves
-the resulting CA satisfies the strict-chain validators of every downstream TLS consumer:
+S1 calls components/certs.py write_ca_keypair() - the function ca_issuer() installs as the
+cluster CA - and proves the resulting CA satisfies the strict-chain validators of every
+downstream TLS consumer:
 - `odh-dashboard`/Cypress and `ods-ci` reach rhods-dashboard and oauth-server through the
   sslip.io gateway routes (components/06-gateway.yaml),
 - DSPO -> MinIO traffic (components/03-kf-pipelines.yaml + components/10-minio/deploy.yaml)
@@ -18,7 +19,6 @@ import ast
 import json
 import os
 import re
-import shlex
 import socket
 import ssl
 import subprocess
@@ -33,6 +33,9 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+from components.certs import write_ca_keypair
+from components.config import TEST_USERS
 
 def _read(repo_root: Path, relative: str) -> str:
     return (repo_root / relative).read_text(encoding="utf-8")
@@ -80,31 +83,6 @@ def _workflow_triggers(workflow: dict) -> dict:
 def _argocd_application(repo_root: Path, relative: str, name: str) -> dict:
     docs = _yaml_docs(_read(repo_root, relative))
     return next(doc for doc in docs if doc.get("kind") == "Application" and doc["metadata"]["name"] == name)
-
-
-def _openssl_ca_command(certs_py: str) -> str:
-    """Extracts the sh(<openssl req -x509 ...>) CA command from certs.py, folding `+` concats."""
-
-    def _fold(node: ast.expr) -> str | None:
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            return node.value
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-            left = _fold(node.left)
-            right = _fold(node.right)
-            if left is not None and right is not None:
-                return left + right
-        return None
-
-    commands = []
-    for node in ast.walk(ast.parse(certs_py)):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "sh":
-            if node.args:
-                value = _fold(node.args[0])
-                if value and "openssl req -x509" in value:
-                    commands.append(value)
-    assert commands, "the `openssl req -x509` CA command must stay in certs.py ca_issuer()"
-    assert len(commands) == 1, f"expected one openssl req -x509 command in certs.py, got {len(commands)}"
-    return commands[0]
 
 
 def _issue_leaf(ca_certificate: x509.Certificate, ca_private_key, tmp_path: Path) -> tuple[Path, Path]:
@@ -178,7 +156,7 @@ def _verify_leaf_via_strict_tls(ca_crt: Path, leaf_crt: Path, leaf_pem: Path) ->
 
 
 @pytest.mark.static
-def test_ca_issuer_command_creates_strictly_valid_ca_certificate(repo_root: Path, tmp_path: Path) -> None:
+def test_ca_issuer_creates_strictly_valid_ca_certificate(tmp_path: Path) -> None:
     """S1: the certs.py CA must carry BasicConstraints CA:TRUE and sign a strict TLS leaf.
 
     Downstream consumers: DSPO (components/03-kf-pipelines.yaml) trusts this CA to reach
@@ -187,17 +165,13 @@ def test_ca_issuer_command_creates_strictly_valid_ca_certificate(repo_root: Path
     through the sslip.io TLSRoute in components/06-gateway.yaml. Issue #94: macOS LibreSSL
     omits BasicConstraints from `openssl req -x509` unless configured, which broke the
     DSPO -> MinIO TLS chain in issue #89: Go 1.24+ crypto/x509 and Python 3.13+ ssl
-    VERIFY_X509_STRICT reject CAs without CA:TRUE.
+    VERIFY_X509_STRICT reject CAs without CA:TRUE. certs.py therefore builds the CA in
+    process with write_ca_keypair() (every extension pinned in code), so this test calls
+    that exact function instead of AST-scraping an openssl command out of the module.
     """
-    certs_py = _read(repo_root, "components/certs.py")
-    command = _openssl_ca_command(certs_py)
-
     ca_key = tmp_path / "ca.key"
     ca_crt = tmp_path / "ca.crt"
-    args = shlex.split(command)
-    args[args.index("-keyout") + 1] = str(ca_key)
-    args[args.index("-out") + 1] = str(ca_crt)
-    subprocess.run(args, check=True, cwd=tmp_path)
+    write_ca_keypair(ca_key, ca_crt)
 
     ca_certificate = x509.load_pem_x509_certificate(ca_crt.read_bytes())
     basic_constraints = ca_certificate.extensions.get_extension_for_class(x509.BasicConstraints)
@@ -374,13 +348,6 @@ def _test_variables_usernames(test_variables: dict) -> set[str]:
     return usernames
 
 
-def _deploy_py_created_users(deploy_py: str) -> list[str]:
-    start = deploy_py.index('gha_log_group("Create users")')
-    bracket_open = deploy_py.index("[", start)
-    bracket_close = deploy_py.index("]", bracket_open)
-    return re.findall(r'"([^"]+)"', deploy_py[bracket_open:bracket_close])
-
-
 @pytest.mark.static
 def test_users_and_idps_consistent_across_test_suites(repo_root: Path) -> None:
     """S4: every ods-ci/Cypress test user must exist as an oauth-server ServiceAccount.
@@ -390,13 +357,25 @@ def test_users_and_idps_consistent_across_test_suites(repo_root: Path) -> None:
     Cypress (loginDialog.ts) additionally logs in as adminuser, contributor-username, and
     htpasswd-cluster-admin-user; components/oauth-server/oauth-server.go exchanges the
     login form for a ServiceAccount token of exactly these users (handleToken -> CreateToken).
+    deploy.py's "Create users" step creates exactly components.config.TEST_USERS - the
+    single source of truth this test imports - so slicing the user list back out of
+    deploy.py's source would just test copy-paste, not the deployment.
     """
     test_variables = yaml.safe_load(_read(repo_root, "components/ods-ci/test-variables.yml"))
     expected = _test_variables_usernames(test_variables)
     expected |= {"adminuser", "contributor-username", "htpasswd-cluster-admin-user"}
 
-    created_users = _deploy_py_created_users(_read(repo_root, "components/deploy.py"))
-    assert created_users, 'deploy.py must keep its "Create users" ServiceAccount loop'
+    deploy_py = _read(repo_root, "components/deploy.py")
+    create_users_start = deploy_py.find('gha_log_group("Create users")')
+    assert create_users_start != -1, 'deploy.py must keep its "Create users" gha_log_group step'
+    create_users_step = deploy_py[create_users_start:]
+    assert "config.TEST_USERS" in create_users_step, (
+        "deploy.py's \"Create users\" step must keep creating its ServiceAccounts from"
+        + " config.TEST_USERS; components/config.py is the SSOT, and a hardcoded list in"
+        + " deploy.py would drift from the test suites again"
+    )
+    created_users = list(TEST_USERS)
+    assert created_users, "components/config.py must keep a non-empty TEST_USERS"
     missing = expected - set(created_users)
     assert not missing, (
         f"deploy.py creates ServiceAccounts {created_users} but the test suites also log in as"
@@ -426,20 +405,27 @@ def test_dashboard_product_name_matches_deployed_image(repo_root: Path) -> None:
     ODH_PRODUCT_NAME="Red Hat OpenShift AI" at build time (Dockerfile.konflux,
     htmlWebpackPlugin). Commit e488d23 / issue #125: expecting the community
     "Open Data Hub" default made the ods-ci suite-setup title check fail on every run.
+    The image pin itself is read from the Application's declarative kustomize images:
+    override here and asserted on the rendered Deployment by the net_preflight suite
+    (tests/preflight/test_static_manifests_and_images.py), so this check no longer
+    re-derives it by inspecting the raw JSON6902 patch array.
     """
     application = _argocd_application(repo_root, "components/04-odh-dashboard.yaml", "odh-dashboard")
     kustomize = application["spec"]["source"]["kustomize"]
-    assert kustomize.get("patches"), "odh-dashboard Application must define kustomize patches"
-    deployed_names = set()
-    for patch in kustomize["patches"]:
-        if patch.get("target", {}).get("name") != "rhoai-dashboard-params" or not patch.get("patch"):
-            continue
-        for op in yaml.safe_load(patch["patch"]):
-            if op.get("path") == "/data/odh-dashboard-image":
-                deployed_names.add(op["value"])
-    assert deployed_names, "rhoai-dashboard-params must set odh-dashboard-image"
+    assert kustomize.get("images"), "odh-dashboard Application must define kustomize image overrides"
+    dashboard_overrides = [
+        entry
+        for entry in kustomize["images"]
+        if isinstance(entry, str) and "=" in entry and "odh-dashboard" in entry.split("=", 1)[0]
+    ]
+    assert dashboard_overrides, (
+        "the odh-dashboard Application must override the community quay.io/opendatahub/"
+        + "odh-dashboard image; the community build's 'Open Data Hub' branding breaks ods-ci's"
+        + " suite setup (issue #125)"
+    )
+    deployed_names = {entry.split("=", 1)[1] for entry in dashboard_overrides}
     assert any("odh-dashboard-rhel9" in value for value in deployed_names), (
-        f"deployed dashboard images {deployed_names} are not the productized odh-dashboard-rhel9"
+        f"deployed dashboard images {sorted(deployed_names)} are not the productized odh-dashboard-rhel9"
     )
 
     test_variables = yaml.safe_load(_read(repo_root, "components/ods-ci/test-variables.yml"))
@@ -693,11 +679,11 @@ def test_e2e_resolve_matrix_filtering(repo_root: Path, tmp_path: Path) -> None:
     assert "::error::" in proc.stdout, "the failure must surface a ::error:: workflow annotation"
 
 
-def _pytest_marks(decorator_list: list[ast.expr]) -> set[str]:
-    """Collects the @pytest.mark.<name> names used by a function's decorator list."""
+def _pytest_mark_names(expressions: list[ast.expr]) -> set[str]:
+    """Collects the pytest.mark.<name> names from decorators or pytestmark list elements."""
     marks: set[str] = set()
-    for decorator in decorator_list:
-        node: ast.expr = decorator.func if isinstance(decorator, ast.Call) else decorator
+    for expression in expressions:
+        node: ast.expr = expression.func if isinstance(expression, ast.Call) else expression
         if (
             isinstance(node, ast.Attribute)
             and isinstance(node.value, ast.Attribute)
@@ -709,41 +695,65 @@ def _pytest_marks(decorator_list: list[ast.expr]) -> set[str]:
     return marks
 
 
+def _module_pytestmarks(tree: ast.Module) -> set[str]:
+    """Marks from module-level `pytestmark = [...]`, which apply to every test in the module.
+
+    The test_cluster_level{1,2,3}_*.py files pin cluster + gate level once at module scope
+    instead of decorating every test; only module-level assignments count here (walking the
+    whole tree would wrongly pick up function-local variables named pytestmark).
+    """
+    marks: set[str] = set()
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(isinstance(target, ast.Name) and target.id == "pytestmark" for target in node.targets):
+            continue
+        value = node.value
+        elements = value.elts if isinstance(value, (ast.List, ast.Tuple, ast.Set)) else [value]
+        marks |= _pytest_mark_names(elements)
+    return marks
+
+
 @pytest.mark.static
 def test_every_cluster_test_belongs_to_one_gate_level(repo_root: Path) -> None:
-    """S4: every @pytest.mark.cluster test must carry exactly one level marker.
+    """S4: every cluster test (decorator or module pytestmark) must carry exactly one level.
 
     Downstream consumers: ci.yaml's cluster-gate job runs the cluster suite through the
     `-m level1`, `-m level2`, `-m "level3 and not dspa"` and `-m "level3 and dspa"` pytest
-    selections; a @pytest.mark.cluster test without exactly one of
-    @pytest.mark.level1/level2/level3 is selected by none of them and silently never runs,
-    orphaning it outside cluster-gate. DSPA tests are pinned to level3 for the same reason.
+    selections; a cluster test without exactly one of level1/level2/level3 - whether it
+    takes them from its own decorators or from a module-level
+    `pytestmark = [pytest.mark.cluster, pytest.mark.levelN]` like the
+    test_cluster_level{1,2,3}_*.py files - is selected by none of them and silently never
+    runs, orphaning it outside cluster-gate. DSPA tests are pinned to level3 for the same
+    reason.
     """
     cluster_files = sorted((repo_root / "tests").rglob("test_*.py"))
     assert cluster_files, "the test suite must keep its test_*.py files under tests/"
     checked = 0
     for path in cluster_files:
         tree = ast.parse(path.read_text(encoding="utf-8"))
+        module_marks = _module_pytestmarks(tree)
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.name.startswith("test_"):
                 continue
-            marks = _pytest_marks(node.decorator_list)
+            marks = _pytest_mark_names(node.decorator_list) | module_marks
             if "cluster" not in marks:
                 continue
             checked += 1
             gate_levels = marks & {"level1", "level2", "level3"}
             assert len(gate_levels) == 1, (
-                f"{path.name}:{node.lineno} {node.name} is @pytest.mark.cluster but carries gate"
+                f"{path.name}:{node.lineno} {node.name} is a cluster test but carries gate"
                 + f" levels {sorted(gate_levels)}; it must carry exactly one of"
-                + " @pytest.mark.level1/level2/level3 or cluster-gate's -m selections never run it"
+                + " level1/level2/level3 (own decorator or module pytestmark) or"
+                + " cluster-gate's -m selections never run it"
             )
             if "dspa" in marks:
                 assert "cluster" in marks and "level3" in marks, (
                     f"{path.name}:{node.lineno} {node.name} is @pytest.mark.dspa but is not"
-                    + " @pytest.mark.cluster+level3; ci.yaml's \"-m 'level3 and dspa'\" selection"
+                    + " cluster+level3; ci.yaml's \"-m 'level3 and dspa'\" selection"
                     + " would silently skip it"
                 )
-    assert checked, "no @pytest.mark.cluster tests found anywhere under tests/"
+    assert checked, "no cluster tests found anywhere under tests/"
 
 
 @pytest.mark.static
