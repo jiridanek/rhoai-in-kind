@@ -6,6 +6,10 @@ kind: Kustomization
 namespace: kyverno
 resources:
   - https://github.com/kyverno/kyverno/releases/download/v1.20.0/install.yaml
+  # ClusterRole/ClusterRoleBinding pairs for the *-policy.yaml policies: those files hold
+  # strictly policies.kyverno.io/v1 documents, so their RBAC ships with this kustomize
+  # build (deploy.py applies the policy files themselves in a separate kubectl apply -f batch).
+  - policy-rbac.yaml
 
 patches:
   - path: success-events-config.yaml
@@ -81,16 +85,24 @@ patches:
       version: v1
       kind: Deployment
       name: kyverno-background-controller
-  # The crdWatcher informer needs list/watch on customresourcedefinitions; install.yaml's aggregated
+  # The crdWatcher informer needs list/watch on customresourcedefinitions; install.yaml's
   # ClusterRoles (kyverno:admission-controller:core, kyverno:background-controller:core) only
-  # grant `get` (matching the Helm chart's default crdWatcher: false RBAC).
+  # grant `get` (matching the Helm chart's default crdWatcher: false RBAC). Appending a whole
+  # extra rule instead of extending rules[0] keeps the patch position-independent - RBAC
+  # unions rules, so a standalone list/watch rule grants the same thing, and a Kyverno bump
+  # that reorders ClusterRole rules[] can no longer misapply the verbs onto another rule
+  # (test_static_manifests_and_images.py asserts the rendered result either way).
   - patch: |-
       - op: add
-        path: /rules/0/verbs/-
-        value: list
-      - op: add
-        path: /rules/0/verbs/-
-        value: watch
+        path: /rules/-
+        value:
+          apiGroups:
+            - apiextensions.k8s.io
+          resources:
+            - customresourcedefinitions
+          verbs:
+            - list
+            - watch
     target:
       group: rbac.authorization.k8s.io
       version: v1
@@ -98,11 +110,15 @@ patches:
       name: kyverno:admission-controller:core
   - patch: |-
       - op: add
-        path: /rules/0/verbs/-
-        value: list
-      - op: add
-        path: /rules/0/verbs/-
-        value: watch
+        path: /rules/-
+        value:
+          apiGroups:
+            - apiextensions.k8s.io
+          resources:
+            - customresourcedefinitions
+          verbs:
+            - list
+            - watch
     target:
       group: rbac.authorization.k8s.io
       version: v1
