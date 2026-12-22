@@ -154,6 +154,13 @@ def parse_api_resources(wide_output: str) -> list[ApiResource]:
     return resources
 
 
+def kubectl_resource_arg(resource: ApiResource) -> str:
+    """Return the resource argument for `kubectl get`, qualified by API group when non-core."""
+    if resource.api_group == "core":
+        return resource.name
+    return f"{resource.name}.{resource.api_group}"
+
+
 def artifact_relpath(resource: ApiResource, namespace: str | None = None) -> Path:
     """
     Returns the bundle-relative artifact path for one resource-type dump.
@@ -210,7 +217,7 @@ def collect_kubernetes_resources(output_dir="ci-debug-bundle"):
             # Use --ignore-not-found to skip types that don't exist in the cluster
             # Use --chunk-size=0 to attempt to get all items in one go for large clusters
             output = run_kubectl_command(
-                ["get", resource.name, "-o", "yaml", "--ignore-not-found=true", "--chunk-size=0"])
+                ["get", kubectl_resource_arg(resource), "-o", "yaml", "--ignore-not-found=true", "--chunk-size=0"])
             if not output.strip():
                 continue
 
@@ -254,7 +261,7 @@ def collect_kubernetes_resources(output_dir="ci-debug-bundle"):
                 # Use --ignore-not-found to skip types that don't exist in the namespace or cluster
                 # Use --chunk-size=0 for large namespaces
                 output = run_kubectl_command(
-                    ["get", resource.name, "-n", namespace, "-o", "yaml", "--ignore-not-found=true", "--chunk-size=0"])
+                    ["get", kubectl_resource_arg(resource), "-n", namespace, "-o", "yaml", "--ignore-not-found=true", "--chunk-size=0"])
 
                 if not output.strip():
                     print(f"      No {resource.name} found in {namespace}.")  # Can be noisy
